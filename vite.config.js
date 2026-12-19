@@ -1,11 +1,41 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import apiHandler from './api/index.js'
+
+// Jalankan serverless handler (api/index.js) saat `npm run dev` untuk
+// endpoint SoftKomik. Di produksi (Vercel) route yang sama ditangani
+// otomatis lewat rewrite /api/* di vercel.json.
+function devApiMiddleware() {
+  return {
+    name: 'dev-api-middleware',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url || !req.url.startsWith('/api/softkomik')) {
+          next()
+          return
+        }
+        try {
+          await apiHandler(req, res)
+        } catch (err) {
+          if (!res.headersSent) {
+            res.statusCode = 500
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ error: err.message }))
+          } else if (!res.writableEnded) {
+            res.end()
+          }
+        }
+      })
+    },
+  }
+}
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     react(),
+    devApiMiddleware(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'favicon.ico', 'apple-touch-icon-180x180.png'],
@@ -33,6 +63,37 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
+          {
+            // Data SoftKomik (list, detail, chapter) — NetworkFirst + cache 1 hari
+            urlPattern: /^\/api\/softkomik\/(list|detail|chapter)/i,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'softkomik-api',
+              networkTimeoutSeconds: 10,
+              expiration: {
+                maxEntries: 100,
+                maxAgeSeconds: 60 * 60 * 24,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+          {
+            // Gambar chapter SoftKomik — CacheFirst + cache 30 hari
+            urlPattern: /^\/api\/softkomik-img\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'softkomik-images',
+              expiration: {
+                maxEntries: 500,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
           {
             // Data MangaDex (list, detail, chapter) — NetworkFirst + cache 1 hari
             urlPattern: /^\/api\/mangadex\/.*/i,
