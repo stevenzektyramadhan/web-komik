@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
+import Icon from './Icon';
 
-// Tombol mengambang "kembali ke atas" — muncul setelah halaman di-scroll
-// lebih dari 600px, klik untuk smooth scroll kembali ke posisi awal.
 export default function BackToTop() {
   const [visible, setVisible] = useState(false);
 
@@ -17,11 +16,11 @@ export default function BackToTop() {
       type="button"
       onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
       aria-label="Kembali ke atas"
-      className={`fixed bottom-6 right-6 z-50 flex h-11 w-11 items-center justify-center rounded-full border border-gray-300 bg-white text-lg text-gray-700 shadow-lg transition-all duration-200 hover:border-accent hover:text-accent dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200 ${
+      className={`icon-button fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-6 z-50 rounded-full shadow-lg transition-[opacity,transform] duration-200 motion-reduce:transition-none md:bottom-6 ${
         visible ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-4 opacity-0'
       }`}
     >
-      ↑
+      <Icon name="arrow-up" size={20} />
     </button>
   );
 }
