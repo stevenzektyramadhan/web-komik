@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { getByFormat, getGenres } from '../api/mangadex';
+import { Link, useSearchParams } from 'react-router-dom';
+import { getByFormat, getGenres } from '../api/softkomik';
+import Icon from '../components/Icon';
 import MangaCard from '../components/MangaCard';
 import Loading from '../components/Loading';
 import Pagination from '../components/Pagination';
@@ -11,169 +12,134 @@ const FORMATS = [
   { key: 'manhwa', label: 'Manhwa' },
   { key: 'manhua', label: 'Manhua' },
 ];
-
-const LIMIT = 100;
+const LIMIT = 8;
 
 export default function Kategori() {
-  // Filter (format/genre/halaman) disimpan di URL query string supaya tetap
-  // terjaga saat kembali dari halaman Detail / memakai tombol back browser.
   const [searchParams, setSearchParams] = useSearchParams();
   const format = searchParams.get('format') || 'manga';
   const genre = searchParams.get('genre') || '';
   const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
-
   const [genres, setGenres] = useState([]);
   const [list, setList] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [total, setTotal] = useState(0);
+  const [error, setError] = useState(false);
+  const [totalPages, setTotalPages] = useState(1);
+  const [showAllGenres, setShowAllGenres] = useState(false);
   const requestIdRef = useRef(0);
+  const formatLabel = FORMATS.find((item) => item.key === format)?.label || format;
 
-  const totalPages = Math.max(1, Math.ceil(total / LIMIT));
+  usePageMeta(`Kategori ${formatLabel} | WebKomik`, `Jelajahi komik ${formatLabel} bahasa Indonesia di WebKomik.`);
 
-  // SEO: judul & deskripsi mengikuti format yang sedang dipilih
-  const formatLabel = FORMATS.find((f) => f.key === format)?.label || format;
-  usePageMeta(
-    `Kategori ${formatLabel} — WebKomik`,
-    `Jelajahi komik ${formatLabel} bahasa Indonesia di WebKomik.`
-  );
-
-  // Muat daftar genre sekali saat halaman dibuka
   useEffect(() => {
     let active = true;
-    getGenres()
-      .then((g) => {
-        if (active) setGenres(g);
-      })
-      .catch(() => {
-        // gagal memuat genre tidak memblokir halaman
-      });
-    return () => {
-      active = false;
-    };
+    getGenres().then((items) => {
+      if (active) setGenres(items);
+    }).catch(() => {});
+    return () => { active = false; };
   }, []);
 
-  // Muat halaman saat format, genre, atau nomor halaman berubah
   useEffect(() => {
-    const reqId = ++requestIdRef.current;
+    const requestId = ++requestIdRef.current;
     let active = true;
     setLoading(true);
-    setError(null);
-
+    setError(false);
     (async () => {
       try {
-        const { results, total: totalItems } = await getByFormat(
-          format,
-          LIMIT,
-          (page - 1) * LIMIT,
-          genre || null
-        );
-        if (!active || reqId !== requestIdRef.current) return;
+        const { results, maxPage } = await getByFormat(format, LIMIT, (page - 1) * LIMIT, genre || null);
+        if (!active || requestId !== requestIdRef.current) return;
         setList(results);
-        setTotal(totalItems);
-      } catch (e) {
-        if (!active || reqId !== requestIdRef.current) return;
-        setError(e.message);
+        setTotalPages(maxPage || 1);
+      } catch {
+        if (!active || requestId !== requestIdRef.current) return;
+        setError(true);
       } finally {
-        if (active && reqId === requestIdRef.current) setLoading(false);
+        if (active && requestId === requestIdRef.current) setLoading(false);
       }
     })();
-
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [format, genre, page]);
 
-  // Scroll ke atas saat pindah halaman / ganti filter
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [format, genre, page]);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [format, genre, page]);
 
   const updateParams = (next) => {
     const params = new URLSearchParams(searchParams);
-    // Set nilai yang berubah; hapus key jika kosong agar URL tetap bersih
     Object.entries(next).forEach(([key, value]) => {
-      if (value === '' || value === null) {
-        params.delete(key);
-      } else {
-        params.set(key, value);
-      }
+      if (value === '' || value === null) params.delete(key);
+      else params.set(key, value);
     });
     setSearchParams(params, { replace: true });
   };
-
-  const changeFormat = (key) => {
-    if (key === format) return;
-    updateParams({ format: key, page: 1 });
+  const changeFormat = (value) => { if (value !== format) updateParams({ format: value, page: 1 }); };
+  const changeGenre = (value) => { if (value !== genre) updateParams({ genre: value, page: 1 }); };
+  const changePage = (value) => {
+    if (value >= 1 && value <= totalPages && value !== page) updateParams({ page: value });
   };
-
-  const changeGenre = (value) => {
-    if (value === genre) return;
-    updateParams({ genre: value, page: 1 });
-  };
-
-  const changePage = (next) => {
-    if (next < 1 || next > totalPages || next === page) return;
-    updateParams({ page: next });
-  };
+  const visibleGenres = showAllGenres ? genres : genres.slice(0, 6);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8">
-      <h1 className="mb-6 text-2xl font-bold">Kategori</h1>
-
-      <div className="mb-6 flex flex-wrap gap-2">
-        {FORMATS.map((f) => (
-          <button
-            key={f.key}
-            onClick={() => changeFormat(f.key)}
-            className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
-              format === f.key
-                ? 'bg-accent text-white'
-                : 'border border-gray-300 text-gray-600 hover:border-accent hover:text-accent dark:border-dark-600 dark:text-gray-300'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="mb-6">
-        <select
-          value={genre}
-          onChange={(e) => changeGenre(e.target.value)}
-          className="input-field max-w-xs"
-        >
-          <option value="">Semua Genre</option>
-          {genres.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
+    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+      <header>
+        <h1 className="text-4xl font-bold tracking-tight text-text md:text-5xl">Kategori</h1>
+        <p className="mt-3 text-text-muted">Temukan komik berdasarkan format dan genre.</p>
+        <div className="mt-6 flex flex-wrap gap-2">
+          {FORMATS.map((item) => (
+            <button key={item.key} type="button" onClick={() => changeFormat(item.key)} aria-pressed={format === item.key}
+              className={`min-h-11 rounded-lg border px-4 text-sm font-medium active:opacity-80 ${format === item.key ? 'border-accent bg-accent text-on-accent' : 'border-control-border bg-surface text-text hover:bg-surface-muted'}`}>
+              {item.label}
+            </button>
           ))}
-        </select>
-      </div>
+          <label className="sr-only" htmlFor="genre-select">Pilih genre</label>
+          <select id="genre-select" value={genre} onChange={(event) => changeGenre(event.target.value)} className="input-field min-h-11 max-w-xs">
+            <option value="">Semua Genre</option>
+            {genres.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </div>
+      </header>
 
-      {loading ? (
-        <Loading label={`Memuat komik ${format}...`} />
-      ) : error ? (
-        <p className="text-red-400">Gagal memuat: {error}</p>
-      ) : list.length === 0 ? (
-        <p className="py-10 text-center text-gray-500 dark:text-gray-400">Tidak ada komik untuk kategori ini.</p>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-            {list.map((m) => (
-              <MangaCard key={m.id} manga={m} />
-            ))}
+      <section className="mt-28" aria-label="Daftar komik">
+        {loading ? <Loading label={`Memuat komik ${format}…`} /> : error ? (
+          <div className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center">
+            <Icon name="alert-circle" size={32} className="text-text-muted" />
+            <p className="mt-4 text-text">Katalog tidak dapat dimuat. Coba lagi.</p>
+            <button type="button" onClick={() => updateParams({ page })} className="btn-primary mt-5 min-h-11">Muat ulang</button>
           </div>
-
+        ) : list.length === 0 ? (
+          <div className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center">
+            <Icon name="search-x" size={32} className="text-text-muted" />
+            <h2 className="mt-4 text-xl font-bold text-text">Belum ada komik di sini</h2>
+            <p className="mt-2 text-text-muted">Coba format atau genre lainnya.</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button type="button" onClick={() => updateParams({ genre: '', page: 1 })} className="btn-primary min-h-11">Reset filter</button>
+              <Link to="/cari" className="btn-ghost inline-flex min-h-11 items-center">Cari komik</Link>
+            </div>
+          </div>
+        ) : <>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:gap-5 lg:grid-cols-4">
+            {list.map((manga, index) => <MangaCard key={manga.id} manga={manga} priority={index < 6} />)}
+          </div>
           <div className="mt-8 flex flex-col items-center gap-3">
-            <p className="text-sm text-gray-500">
-              Menampilkan {list.length} komik dari total {total}
-            </p>
+            <p className="text-sm text-text-muted">Menampilkan {list.length} komik, halaman {page} dari {totalPages}</p>
             <Pagination page={page} totalPages={totalPages} onChange={changePage} />
           </div>
-        </>
-      )}
-    </div>
+        </>}
+      </section>
+
+      {genres.length > 0 && <section className="mt-28" aria-labelledby="genre-heading">
+        <div className="rounded-2xl border border-border bg-surface p-6 md:p-8">
+          <h2 id="genre-heading" className="text-3xl font-bold tracking-tight text-text md:text-[2.5rem] md:leading-tight">Jelajahi genre</h2>
+          <p className="mt-2 text-text-muted">Saring daftar komik berdasarkan genre.</p>
+          <div className="mt-6 flex min-h-[120px] flex-wrap content-start gap-2">
+            {visibleGenres.map((item) => <button key={item.id} type="button" onClick={() => changeGenre(item.id)} aria-pressed={genre === item.id}
+              className={`min-h-11 rounded-full border px-3 text-sm active:opacity-80 ${genre === item.id ? 'border-accent bg-accent text-on-accent' : 'border-control-border bg-surface text-text hover:border-accent hover:bg-surface-muted'}`}>
+              {item.name}
+            </button>)}
+            {genres.length > 6 && <button type="button" onClick={() => setShowAllGenres((value) => !value)} aria-expanded={showAllGenres}
+              className="btn-ghost min-h-11 rounded-full px-3 text-sm">
+              {showAllGenres ? 'Tampilkan lebih sedikit' : 'Tampilkan semua genre'}<Icon name={showAllGenres ? 'arrow-up' : 'chevron-down'} size={16} />
+            </button>}
+          </div>
+        </div>
+      </section>}
+    </main>
   );
 }
