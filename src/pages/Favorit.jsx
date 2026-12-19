@@ -1,56 +1,57 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { getPopular } from '../api/softkomik';
+import Icon from '../components/Icon';
 import MangaCard from '../components/MangaCard';
-import KomikuCard from '../components/KomikuCard';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePageMeta } from '../hooks/usePageMeta';
 
 export default function Favorit() {
   const [favorit, setFavorit] = useLocalStorage('webkomik_favorit', []);
+  const [popular, setPopular] = useState([]);
+  usePageMeta('Favorit Saya | WebKomik', 'Daftar komik favorit yang kamu simpan di WebKomik.');
 
-  // SEO: judul & deskripsi halaman Favorit
-  usePageMeta(
-    'Favorit Saya — WebKomik',
-    'Daftar komik favorit yang kamu simpan di WebKomik.'
-  );
+  useEffect(() => {
+    if (favorit.length > 0) return undefined;
+    let active = true;
+    getPopular(6).then(({ results }) => { if (active) setPopular(results); }).catch(() => { if (active) setPopular([]); });
+    return () => { active = false; };
+  }, [favorit.length]);
 
-  const hapus = (id) => {
-    setFavorit(favorit.filter((f) => f.id !== id));
-  };
+  const hapus = (id) => setFavorit((current) => current.filter((item) => item.id !== id));
+  const recommendations = popular.length > 0 && <section className="mt-28">
+    <h2 className="text-3xl font-bold tracking-tight text-text md:text-[2.5rem] md:leading-tight">Mungkin kamu suka</h2>
+    <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4 md:gap-5">
+      {popular.slice(0, 6).map((manga, index) => <MangaCard key={manga.id} manga={manga} priority={index < 6} />)}
+    </div>
+  </section>;
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8">
-      <h1 className="mb-6 text-2xl font-bold">Favorit Saya</h1>
-
-      {favorit.length === 0 ? (
-        <div className="py-16 text-center">
-          <p className="text-5xl">🔖</p>
-          <p className="mt-4 text-gray-500 dark:text-gray-400">Belum ada komik favorit.</p>
-          <Link to="/" className="btn-primary mt-4">
-            Jelajahi Komik
-          </Link>
-        </div>
-      ) : (
-        <div>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-            {favorit.map((m) => (
-              <div key={m.id} className="relative">
-                {m.source === 'komiku' ? (
-                  <KomikuCard manga={m} />
-                ) : (
-                  <MangaCard manga={m} />
-                )}
-                <button
-                  onClick={() => hapus(m.id)}
-                  className="absolute right-2 top-2 z-10 rounded-full bg-black/70 px-2 py-0.5 text-xs text-red-400 hover:bg-black"
-                  title="Hapus dari favorit"
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
+    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+      <header>
+        <h1 className="text-4xl font-bold tracking-tight text-text md:text-5xl">Favorit Saya</h1>
+        <p className="mt-3 text-text-muted">Komik pilihanmu tersimpan di sini.</p>
+      </header>
+      {favorit.length === 0 ? <>
+        <section className="mt-12 flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-12">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-muted text-accent-text"><Icon name="bookmark" size={32} /></div>
+          <h2 className="mt-5 text-balance text-2xl font-bold text-text md:text-3xl">Belum ada komik favorit</h2>
+          <p className="mt-3 max-w-md text-text-muted">Simpan komik yang kamu suka agar mudah ditemukan lagi.</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link to="/kategori" className="btn-primary inline-flex min-h-11 items-center">Jelajahi kategori</Link>
+            <Link to="/cari" className="btn-ghost inline-flex min-h-11 items-center">Cari komik</Link>
           </div>
-        </div>
-      )}
-    </div>
+        </section>
+        {recommendations}
+      </> : <section className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-3 md:gap-5 lg:grid-cols-6" aria-label="Komik favorit">
+        {favorit.map((manga, index) => <div key={manga.id} className="relative">
+          <MangaCard manga={manga} priority={index < 6} />
+          <button type="button" onClick={() => hapus(manga.id)} aria-label={`Hapus ${manga.title} dari favorit`}
+            className="absolute right-2 top-2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-overlay/80 text-on-accent hover:bg-accent active:opacity-80">
+            <Icon name="close" size={18} />
+          </button>
+        </div>)}
+      </section>}
+    </main>
   );
 }
