@@ -1,5 +1,5 @@
-// Menghasilkan daftar nomor halaman dengan windowing (halaman aktif ±2,
-// selalu sertakan halaman pertama & terakhir, sisanya diwakili "...").
+import Icon from '../components/Icon';
+
 function getPageNumbers(page, totalPages) {
   const pages = new Set([1, totalPages]);
   for (let i = Math.max(2, page - 2); i <= Math.min(totalPages - 1, page + 2); i++) {
@@ -9,7 +9,7 @@ function getPageNumbers(page, totalPages) {
   const result = [];
   let prev = 0;
   for (const p of sorted) {
-    if (p - prev > 1) result.push('...');
+    if (p - prev > 1) result.push('…');
     result.push(p);
     prev = p;
   }
@@ -22,19 +22,19 @@ export default function Pagination({ page, totalPages, onChange }) {
   const pages = getPageNumbers(page, totalPages);
 
   return (
-    <nav className="flex flex-wrap items-center justify-center gap-1">
+    <nav aria-label="Navigasi halaman" className="flex flex-wrap items-center justify-center gap-1">
       <button
         onClick={() => onChange(page - 1)}
         disabled={page <= 1}
-        className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 transition hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 dark:border-dark-600 dark:text-gray-300"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-muted hover:bg-surface-muted hover:text-text disabled:cursor-not-allowed disabled:opacity-40 active:opacity-80"
         aria-label="Halaman sebelumnya"
       >
-        ‹
+        <Icon name="chevron-left" size={18} />
       </button>
 
       {pages.map((p, i) =>
-        p === '...' ? (
-          <span key={`gap-${i}`} className="px-2 text-sm text-gray-500">
+        p === '…' ? (
+          <span key={`gap-${i}`} aria-hidden="true" className="px-2 text-sm text-text-muted">
             …
           </span>
         ) : (
@@ -42,10 +42,11 @@ export default function Pagination({ page, totalPages, onChange }) {
             key={p}
             onClick={() => onChange(p)}
             disabled={p === page}
-            className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
+            aria-current={p === page ? 'page' : undefined}
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border text-sm font-medium active:opacity-80 ${
               p === page
-                ? 'bg-accent text-white'
-                : 'border border-gray-300 text-gray-600 hover:border-accent hover:text-accent dark:border-dark-600 dark:text-gray-300'
+                ? 'border-accent bg-accent text-on-accent'
+                : 'border-border bg-surface text-text hover:bg-surface-muted'
             }`}
           >
             {p}
@@ -56,10 +57,10 @@ export default function Pagination({ page, totalPages, onChange }) {
       <button
         onClick={() => onChange(page + 1)}
         disabled={page >= totalPages}
-        className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600 transition hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 dark:border-dark-600 dark:text-gray-300"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-muted hover:bg-surface-muted hover:text-text disabled:cursor-not-allowed disabled:opacity-40 active:opacity-80"
         aria-label="Halaman berikutnya"
       >
-        ›
+        <Icon name="chevron-right" size={18} />
       </button>
     </nav>
   );

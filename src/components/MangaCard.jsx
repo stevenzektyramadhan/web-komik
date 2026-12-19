@@ -1,40 +1,47 @@
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import Icon from '../components/Icon';
 
-export default function MangaCard({ manga }) {
+export default function MangaCard({ manga, priority = false }) {
   const location = useLocation();
-  // Simpan asal halaman (path + query) supaya halaman Detail bisa membuat
-  // tombol "Kembali" yang mengarah balik dengan state (mis. kategori) terjaga.
   const from = `${location.pathname}${location.search}`;
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => setImageFailed(false), [manga.cover, manga.id]);
 
   return (
     <Link
       to={`/komik/${manga.id}`}
       state={{ from }}
-      className="card-hover group overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800"
+      className="group card-hover block overflow-hidden rounded-xl border border-border bg-surface focus-visible:outline-none active:opacity-90"
     >
-      <div className="relative aspect-[3/4] overflow-hidden bg-gray-100 dark:bg-dark-700">
-        {manga.cover ? (
+      <div className="relative aspect-[3/4] overflow-hidden bg-cover-fallback">
+        {manga.cover && !imageFailed ? (
           <img
             src={manga.cover}
-            alt={manga.title}
-            loading="lazy"
-            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+            alt={manga.title ? `Sampul ${manga.title}` : ''}
+            loading={priority ? 'eager' : 'lazy'}
+            fetchPriority={priority ? 'high' : 'auto'}
+            decoding="async"
+            onError={() => setImageFailed(true)}
+            className="h-full w-full object-cover"
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center text-4xl">
-            📕
+          <div className="flex h-full w-full flex-col items-center justify-center">
+            <Icon name="book-open" size={28} className="text-text-muted" />
+            <span className="mt-2 px-2 text-center text-xs text-text-muted">Sampul belum tersedia</span>
           </div>
         )}
         {manga.year && (
-          <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-xs text-gray-200">
+          <span className="absolute right-2 top-2 rounded-md bg-overlay/80 px-2 py-1 text-xs text-on-accent">
             {manga.year}
           </span>
         )}
       </div>
       <div className="p-3">
-        <h3 className="line-clamp-2 text-sm font-medium text-gray-800 group-hover:text-accent dark:text-gray-100">
+        <p className="line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-snug text-text transition-colors group-hover:text-accent-text">
           {manga.title}
-        </h3>
+        </p>
       </div>
     </Link>
   );
