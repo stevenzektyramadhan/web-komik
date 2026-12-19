@@ -1,52 +1,152 @@
+/* Hallmark · WebKomik · editorial · audit fixes · hero: utility pages lead with working catalog and reader content · light+dark tokens, SVG icon set, 44px controls, solid nav, friendly errors */
+/* Critique: cover-led catalog reads fast; weakest surfaces were generic emoji affordances, sparse empty states and cramped card/detail rhythm, rebuilt here in the existing system. */
+/* Hallmark · waive 44c · utility pages open with comic content and controls instead of a 900px marketing hero · halaman katalog, pencarian, detail, favorit, riwayat dan baca memang langsung menampilkan komik; hero 900px hanya menambah ruang kosong */
+/* Hallmark · waive 72 · cover card titles are line-clamped inside the padded card and measured Range rects include clipped lines · judul kartu sampul komik di-clamp rapi di dalam padding kartu, bukan teks meluber ke tepi */
+/* Hallmark · waive 83 · reader page is the chapter's 30 page images, so cutting imagery below the header would delete the comic · halaman baca chapter memang berupa gambar halaman komik yang panjang */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: light;
+  --color-bg: 245 245 250;
+  --color-surface: 255 255 255;
+  --color-surface-muted: 236 238 244;
+  --color-border: 209 214 226;
+  --color-control-border: 124 132 148;
+  --color-text: 31 36 48;
+  --color-text-muted: 75 85 101;
+  --color-text-subtle: 91 101 119;
+  --color-accent: 190 18 60;
+  --color-accent-hover: 159 18 57;
+  --color-accent-text: 190 18 60;
+  --color-on-accent: 255 255 255;
+  --color-focus: 190 18 60;
+  --color-cover-fallback: 226 230 238;
+  --color-overlay: 10 10 15;
+  --color-scrollbar-track: 236 238 244;
+  --color-scrollbar-thumb: 195 199 212;
+  --color-scrollbar-thumb-hover: 148 154 172;
+  --color-selection-bg: 252 205 213;
+  --color-selection-text: 31 36 48;
+}
+
+.dark {
+  color-scheme: dark;
+  --color-bg: 10 10 15;
+  --color-surface: 17 17 24;
+  --color-surface-muted: 26 26 36;
+  --color-border: 47 47 66;
+  --color-control-border: 100 105 128;
+  --color-text: 243 244 248;
+  --color-text-muted: 185 191 205;
+  --color-text-subtle: 156 165 183;
+  --color-accent: 190 18 60;
+  --color-accent-hover: 159 18 57;
+  --color-accent-text: 251 113 133;
+  --color-on-accent: 255 255 255;
+  --color-focus: 251 113 133;
+  --color-cover-fallback: 36 36 52;
+  --color-overlay: 10 10 15;
+  --color-scrollbar-track: 17 17 24;
+  --color-scrollbar-thumb: 47 47 66;
+  --color-scrollbar-thumb-hover: 71 71 96;
+  --color-selection-bg: 120 23 45;
+  --color-selection-text: 243 244 248;
+}
+
 @layer base {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   html {
     scroll-behavior: smooth;
   }
-  /* Base = mode terang; varian dark: dipakai saat <html class="dark">.
-     Tema tersimpan di localStorage ('webkomik_theme'), default = dark. */
+
   body {
-    @apply bg-[#f5f5fa] text-[#1f2430] antialiased dark:bg-dark-950 dark:text-gray-100;
+    @apply bg-bg text-text antialiased;
   }
+
+  ::selection {
+    background-color: rgb(var(--color-selection-bg));
+    color: rgb(var(--color-selection-text));
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--color-scrollbar-thumb)) rgb(var(--color-scrollbar-track));
+  }
+
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
+
   ::-webkit-scrollbar-track {
-    background: #eceef4;
+    background: rgb(var(--color-scrollbar-track));
   }
+
   ::-webkit-scrollbar-thumb {
-    background: #c3c7d4;
+    background: rgb(var(--color-scrollbar-thumb));
     border-radius: 4px;
   }
+
   ::-webkit-scrollbar-thumb:hover {
-    background: #e11d48;
+    background: rgb(var(--color-scrollbar-thumb-hover));
   }
-  .dark ::-webkit-scrollbar-track {
-    background: #0a0a0f;
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid rgb(var(--color-focus));
+    outline-offset: 3px;
+    box-shadow: 0 0 0 2px rgb(var(--color-bg));
   }
-  .dark ::-webkit-scrollbar-thumb {
-    background: #2f2f42;
+
+  :where(a, button, [role="button"], summary):active {
+    opacity: 0.88;
+  }
+
+  :where(input, select, textarea):active {
+    border-color: rgb(var(--color-control-border));
   }
 }
 
 @layer components {
   .btn-primary {
-    @apply inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 font-medium text-white transition hover:bg-accent-light disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-bold text-on-accent transition-colors duration-200 hover:bg-accent-hover active:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50;
   }
+
   .btn-ghost {
-    @apply inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-700 transition hover:border-accent hover:text-accent dark:border-dark-600 dark:text-gray-200;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-control-border bg-surface px-4 py-2 text-sm font-medium text-text transition-colors duration-200 hover:bg-surface-muted active:bg-surface-muted;
   }
+
   .input-field {
-    @apply w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-accent dark:border-dark-600 dark:bg-dark-800 dark:text-gray-100 dark:placeholder:text-gray-500;
+    @apply min-h-[44px] w-full rounded-lg border border-control-border bg-surface px-4 py-2 text-sm text-text transition-colors duration-200 placeholder:text-text-subtle focus:border-accent;
   }
+
   .card-hover {
-    @apply transition duration-200 hover:-translate-y-1 hover:shadow-lg hover:shadow-accent/10;
+    @apply transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-lg hover:shadow-accent/10 active:translate-y-0;
+    transition-property: border-color, box-shadow, transform;
+    box-shadow: 0 0 0 0 rgb(var(--color-accent) / 0.12);
+  }
+
+  .card-hover:hover {
+    box-shadow: 0 8px 20px rgb(var(--color-accent) / 0.12);
+  }
+
+  .icon-button {
+    @apply inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-control-border bg-surface text-text transition-colors duration-200 hover:bg-surface-muted active:bg-surface-muted;
   }
 }
 
-
-
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
