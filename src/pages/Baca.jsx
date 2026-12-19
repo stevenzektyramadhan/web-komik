@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { getManga, getChapters, getChapterImages } from '../api/mangadex';
+import { getManga, getChapters, getChapterImages } from '../api/softkomik';
+import Icon from '../components/Icon';
 import Loading from '../components/Loading';
+import { getFriendlyError } from '../lib/errors';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePageMeta } from '../hooks/usePageMeta';
 
@@ -25,6 +27,8 @@ export default function Baca() {
   const [chapterInfo, setChapterInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [failedImages, setFailedImages] = useState(new Set());
   const [mode, setMode] = useState(getSavedMode); // 'scroll' | 'page'
   const [pageIdx, setPageIdx] = useState(0);
   const [imgServer, setImgServer] = useState(null); // { getImageUrl }
@@ -48,6 +52,7 @@ export default function Baca() {
     let active = true;
     setLoading(true);
     setError(null);
+    setFailedImages(new Set());
     setPageIdx(0);
     scrollRef.current = 0;
     (async () => {
@@ -55,7 +60,7 @@ export default function Baca() {
         const [m, chs, img] = await Promise.all([
           getManga(id),
           getChapters(id),
-          getChapterImages(chapterId),
+          getChapterImages(chapterId, id),
         ]);
         if (!active) return;
         setManga(m);
@@ -97,7 +102,7 @@ export default function Baca() {
           ...prev.filter((r) => r.id !== id),
         ].slice(0, 50));
       } catch (e) {
-        if (active) setError(e.message);
+        if (active) setError(e);
       } finally {
         if (active) setLoading(false);
       }
@@ -105,7 +110,7 @@ export default function Baca() {
     return () => {
       active = false;
     };
-  }, [id, chapterId, setRiwayat]);
+  }, [id, chapterId, setRiwayat, retryKey]);
 
   // Scroll ke atas saat ganti chapter
   useEffect(() => {
@@ -123,8 +128,8 @@ export default function Baca() {
   // SEO: judul & deskripsi chapter yang sedang dibaca
   usePageMeta(
     chapterInfo
-      ? `Ch. ${chapterInfo.chapter || '?'} — ${manga?.title || 'Membaca'} — WebKomik`
-      : 'Membaca — WebKomik',
+      ? `Ch. ${chapterInfo.chapter || '?'} | ${manga?.title || 'Membaca'} | WebKomik`
+      : 'Membaca | WebKomik',
     'Baca komik manga, manhwa, dan manhua bahasa Indonesia secara gratis di WebKomik.'
   );
 
@@ -225,8 +230,6 @@ export default function Baca() {
     setAutoLoading(false);
   }, [chapterId]);
 
-  // Keyboard navigasi: ← / → pindah halaman (mode halaman) atau
-  // ganti chapter (mode scroll); Home/End lompat awal/akhir.
   // Tidak aktif saat fokus di input/textarea/select.
   useEffect(() => {
     const goPrev = () => {
@@ -275,238 +278,38 @@ export default function Baca() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, pageIdx, prevChapter, nextChapter, id, images.length]);
 
-  if (loading) return <Loading label="Memuat chapter..." />;
-  if (error)
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
-        <p className="text-red-400">Gagal memuat chapter: {error}</p>
-        <Link to={`/komik/${id}`} className="btn-ghost mt-4">
-          Kembali ke Detail
-        </Link>
-      </div>
-    );
+  if (loading) return <div role="status" aria-live="polite"><Loading label="Memuat chapter..." /></div>;
+  if (error || images.length === 0) {
+    const friendly = error ? getFriendlyError(error, 'Chapter gagal dimuat') : { title: 'Chapter belum tersedia', message: 'Chapter ini belum tersedia atau memerlukan login di SoftKomik.' };
+    return <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8"><section className="flex min-h-[360px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-12"><Icon name={error ? 'alert-circle' : 'book-open'} size={32} className="text-accent-text" /><h1 className="mt-4 text-2xl font-bold text-text">{friendly.title}</h1><p className="mt-2 max-w-lg text-text-muted">{friendly.message}</p><div className="mt-6 flex flex-wrap justify-center gap-3"><button type="button" onClick={() => setRetryKey((key) => key + 1)} className="btn-primary"><Icon name="refresh" />Coba lagi</button><Link to={`/komik/${id}`} className="btn-ghost"><Icon name="arrow-left" />Kembali ke detail</Link></div></section></main>;
+  }
 
+  const chapterLabel = `Ch. ${chapterInfo?.chapter || '?'}`;
+  const imageFallback = <div className="flex min-h-[280px] w-full max-w-5xl flex-col items-center justify-center gap-3 bg-surface-muted text-text-muted"><Icon name="image" size={32} /><span>Gambar halaman ini gagal dimuat</span></div>;
   return (
-    <div className="mx-auto max-w-5xl px-0 py-0">
-      {/* Toolbar */}
-      <div className="sticky top-0 z-40 border-b border-gray-200 bg-white/95 backdrop-blur dark:border-dark-700 dark:bg-dark-950/95">
+    <main className="mx-auto w-full max-w-5xl px-0 py-0">
+      <div className="sticky top-16 z-40 border-b border-border bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
-          <div className="flex items-center gap-2">
-            <Link
-              to={`/komik/${id}`}
-              className="rounded px-2 py-1 text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-dark-700 dark:hover:text-white"
-              title="Kembali ke detail"
-            >
-              ←
-            </Link>
-            <span className="max-w-[200px] truncate font-medium sm:max-w-none">
-              {manga?.title}
-            </span>
-            <span className="hidden text-gray-500 sm:inline">·</span>
-            <span className="hidden text-accent sm:inline">
-              Ch. {chapterInfo?.chapter || '?'}
-              {chapterInfo?.title ? ` — ${chapterInfo.title}` : ''}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-1">
-            {prevChapter && (
-              <Link
-                to={`/komik/${id}/baca/${prevChapter.id}`}
-                className="rounded-lg border border-gray-300 px-2 py-1.5 text-xs font-medium text-gray-600 transition hover:border-accent hover:text-accent dark:border-dark-600 dark:text-gray-300"
-                title={`Ke chapter sebelumnya (Ch. ${prevChapter.chapter || '?'})`}
-              >
-                ← Ch. {prevChapter.chapter || '?'}
-              </Link>
-            )}
-            {nextChapter && (
-              <Link
-                to={`/komik/${id}/baca/${nextChapter.id}`}
-                className="rounded-lg bg-accent px-2 py-1.5 text-xs font-medium text-white transition hover:opacity-90"
-                title={`Ke chapter berikutnya (Ch. ${nextChapter.chapter || '?'})`}
-              >
-                Ch. {nextChapter.chapter || '?'} →
-              </Link>
-            )}
-            <select
-              aria-label="Pilih chapter"
-              value={chapterId}
-              onChange={(e) => navigate(`/komik/${id}/baca/${e.target.value}`)}
-              className="input-field !w-auto !py-1.5 !px-2 text-xs"
-            >
-              {chapters.map((c) => (
-                <option key={c.id} value={c.id}>
-                  Ch. {c.chapter || '?'}{c.title ? ` — ${c.title}` : ''}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={() => setMode('scroll')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                mode === 'scroll'
-                  ? 'bg-accent text-white'
-                  : 'border border-gray-300 text-gray-600 hover:border-accent dark:border-dark-600 dark:text-gray-300'
-              }`}
-            >
-              📜 Scroll
-            </button>
-            <button
-              onClick={() => setMode('page')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                mode === 'page'
-                  ? 'bg-accent text-white'
-                  : 'border border-gray-300 text-gray-600 hover:border-accent dark:border-dark-600 dark:text-gray-300'
-              }`}
-            >
-              📄 Halaman
-            </button>
+          <div className="flex min-w-0 items-center gap-2"><Link to={`/komik/${id}`} className="icon-button" aria-label="Kembali ke detail komik"><Icon name="arrow-left" /></Link><span className="max-w-[200px] truncate font-medium text-text sm:max-w-none">{manga?.title}</span><span className="hidden text-accent-text sm:inline">{chapterLabel}</span>{chapterInfo?.title && <span className="hidden max-w-48 truncate text-text-muted md:inline">{chapterInfo.title}</span>}</div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {prevChapter && <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="icon-button hidden sm:inline-flex" aria-label="Chapter sebelumnya" title={`Chapter sebelumnya, Ch. ${prevChapter.chapter || '?'}`}><Icon name="chevron-left" /></Link>}
+            {nextChapter && <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="icon-button hidden sm:inline-flex" aria-label="Chapter berikutnya" title={`Chapter berikutnya, Ch. ${nextChapter.chapter || '?'}`}><Icon name="chevron-right" /></Link>}
+            <select aria-label="Pilih chapter" value={chapterId} onChange={(event) => navigate(`/komik/${id}/baca/${event.target.value}`)} className="input-field !w-auto !px-2 text-xs">{chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{`Ch. ${chapter.chapter || '?'}${chapter.title ? `, ${chapter.title}` : ''}`}</option>)}</select>
+            <button type="button" onClick={() => setMode('scroll')} aria-pressed={mode === 'scroll'} className={mode === 'scroll' ? 'btn-primary' : 'btn-ghost'}><Icon name="scroll-text" />Scroll</button>
+            <button type="button" onClick={() => setMode('page')} aria-pressed={mode === 'page'} className={mode === 'page' ? 'btn-primary' : 'btn-ghost'}><Icon name="image" />Halaman</button>
           </div>
         </div>
       </div>
 
-      {/* Tombol prev/next selalu terlihat (sticky di sisi kiri/kanan) */}
-      <div className="pointer-events-none fixed inset-y-0 left-2 z-40 hidden items-center lg:flex">
-        <div className="pointer-events-auto -translate-x-16 opacity-0 transition-all duration-200 hover:translate-x-0 hover:opacity-100 lg:opacity-40">
-          {prevChapter ? (
-            <Link
-              to={`/komik/${id}/baca/${prevChapter.id}`}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-gray-300 bg-white text-xl text-gray-700 shadow-lg transition hover:border-accent hover:text-accent dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
-              title={`Ke chapter sebelumnya (Ch. ${prevChapter.chapter || '?'})`}
-            >
-              ‹
-            </Link>
-          ) : null}
-        </div>
-      </div>
-      <div className="pointer-events-none fixed inset-y-0 right-2 z-40 hidden items-center lg:flex">
-        <div className="pointer-events-auto translate-x-16 opacity-0 transition-all duration-200 hover:translate-x-0 hover:opacity-100 lg:opacity-40">
-          {nextChapter ? (
-            <Link
-              to={`/komik/${id}/baca/${nextChapter.id}`}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-gray-300 bg-white text-xl text-gray-700 shadow-lg transition hover:border-accent hover:text-accent dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
-              title={`Ke chapter berikutnya (Ch. ${nextChapter.chapter || '?'})`}
-            >
-              ›
-            </Link>
-          ) : null}
-        </div>
-      </div>
+      <nav aria-label="Navigasi chapter" className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-4">
+        {prevChapter ? <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="btn-ghost px-3"><Icon name="chevron-left" />Chapter sebelumnya</Link> : <span />}
+        <span className="hidden text-sm text-text-muted sm:inline">Bahasa Indonesia</span>
+        {nextChapter ? <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="btn-primary px-3">Chapter berikutnya<Icon name="chevron-right" /></Link> : <span />}
+      </nav>
 
-      {/* Navigasi atas */}
-      <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-4">
-        {prevChapter ? (
-          <Link
-            to={`/komik/${id}/baca/${prevChapter.id}`}
-            className="btn-ghost px-2 text-xs sm:px-4 sm:text-sm"
-          >
-            ← Ch. {prevChapter.chapter || '?'}
-          </Link>
-        ) : (
-          <span />
-        )}
-        <span className="hidden text-sm text-gray-500 dark:text-gray-400 sm:inline">Bahasa Indonesia</span>
-        {nextChapter ? (
-          <Link
-            to={`/komik/${id}/baca/${nextChapter.id}`}
-            className="btn-primary px-2 text-xs sm:px-4 sm:text-sm"
-          >
-            Ch. {nextChapter.chapter || '?'} →
-          </Link>
-        ) : (
-          <span />
-        )}
-      </div>
+      {mode === 'scroll' ? <div className="flex flex-col items-center">{images.map((image, index) => <div key={`${chapterId}-${index}`} className="w-full max-w-5xl">{failedImages.has(index) ? imageFallback : <img src={imgServer.getImageUrl(image)} alt={`Halaman ${index + 1} ${manga?.title || ''} chapter ${chapterInfo?.chapter || ''}`} loading={index === 0 ? 'eager' : 'lazy'} fetchPriority={index === 0 ? 'high' : undefined} decoding="async" onError={() => setFailedImages((failed) => new Set(failed).add(index))} className="w-full" />}</div>)}{nextChapter && <div className="py-10 text-center text-sm text-text-muted">{autoLoading ? <span className="flex items-center justify-center gap-2"><span className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-accent" />Memuat chapter berikutnya…</span> : <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="inline-flex min-h-[44px] items-center gap-2 text-accent-text hover:underline">Lanjutkan ke Ch. {nextChapter.chapter || '?'}<Icon name="chevron-right" /></Link>}</div>}</div> : <div className="relative flex flex-col items-center">{failedImages.has(pageIdx) ? imageFallback : <img src={imgServer.getImageUrl(images[pageIdx])} alt={`Halaman ${pageIdx + 1} ${manga?.title || ''} chapter ${chapterInfo?.chapter || ''}`} loading="eager" fetchPriority="high" decoding="async" onError={() => setFailedImages((failed) => new Set(failed).add(pageIdx))} className="max-h-[80vh] w-auto max-w-full" />}<div className="mt-4 flex items-center gap-3 pb-6"><button type="button" onClick={() => setPageIdx((page) => Math.max(0, page - 1))} disabled={pageIdx === 0} aria-label="Halaman sebelumnya" className="icon-button disabled:opacity-50"><Icon name="chevron-left" /></button><span className="text-sm text-text-muted">{pageIdx + 1} / {images.length}</span><button type="button" onClick={() => setPageIdx((page) => Math.min(images.length - 1, page + 1))} disabled={pageIdx >= images.length - 1} aria-label="Halaman berikutnya" className="icon-button disabled:opacity-50"><Icon name="chevron-right" /></button></div></div>}
 
-      {/* Mode Scroll Vertikal */}
-      {mode === 'scroll' ? (
-        <div className="flex flex-col items-center">
-          {images.map((img, i) => (
-            <img
-              key={i}
-              src={imgServer.getImageUrl(img)}
-              alt={`Halaman ${i + 1}`}
-              loading="lazy"
-              className="w-full max-w-3xl"
-            />
-          ))}
-          {nextChapter && (
-            <div className="py-10 text-center text-sm text-gray-500 dark:text-gray-400">
-              {autoLoading ? (
-                <span className="flex items-center justify-center gap-2">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-accent dark:border-dark-600" />
-                  Memuat chapter berikutnya...
-                </span>
-              ) : (
-                <Link
-                  to={`/komik/${id}/baca/${nextChapter.id}`}
-                  className="hover:text-accent"
-                >
-                  Lanjut ke Ch. {nextChapter.chapter || '?'} →
-                </Link>
-              )}
-            </div>
-          )}
-        </div>
-      ) : (
-        /* Mode Halaman */
-        <div className="relative flex flex-col items-center">
-          <img
-            src={imgServer.getImageUrl(images[pageIdx])}
-            alt={`Halaman ${pageIdx + 1}`}
-            className="max-h-[80vh] w-auto"
-          />
-
-          <div className="mt-4 flex items-center gap-3 pb-6">
-            <button
-              onClick={() => setPageIdx((p) => Math.max(0, p - 1))}
-              disabled={pageIdx === 0}
-              className="btn-ghost"
-            >
-              ← Sebelumnya
-            </button>
-            <span className="text-sm text-gray-500 dark:text-gray-400">
-              {pageIdx + 1} / {images.length}
-            </span>
-            <button
-              onClick={() => setPageIdx((p) => Math.min(images.length - 1, p + 1))}
-              disabled={pageIdx >= images.length - 1}
-              className="btn-primary"
-            >
-              Berikutnya →
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Navigasi bawah */}
-      <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-6">
-        {prevChapter ? (
-          <Link
-            to={`/komik/${id}/baca/${prevChapter.id}`}
-            className="btn-ghost px-2 text-xs sm:px-4 sm:text-sm"
-          >
-            ← Ch. {prevChapter.chapter || '?'}
-          </Link>
-        ) : (
-          <span />
-        )}
-        <Link
-          to={`/komik/${id}`}
-          className="hidden text-sm text-gray-500 hover:text-accent dark:text-gray-400 sm:inline"
-        >
-          Kembali ke daftar chapter
-        </Link>
-        {nextChapter ? (
-          <Link
-            to={`/komik/${id}/baca/${nextChapter.id}`}
-            className="btn-primary px-2 text-xs sm:px-4 sm:text-sm"
-          >
-            Ch. {nextChapter.chapter || '?'} →
-          </Link>
-        ) : (
-          <span />
-        )}
-      </div>
-    </div>
+      <nav aria-label="Navigasi chapter bawah" className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-6">{prevChapter ? <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="btn-ghost px-3"><Icon name="chevron-left" />Chapter sebelumnya</Link> : <span />}<Link to={`/komik/${id}`} className="hidden min-h-[44px] items-center text-sm text-text-muted hover:text-accent-text sm:inline-flex">Kembali ke daftar chapter</Link>{nextChapter ? <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="btn-primary px-3">Lanjutkan ke Ch. {nextChapter.chapter || '?'}<Icon name="chevron-right" /></Link> : <span />}</nav>
+    </main>
   );
 }

@@ -1,25 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { getManga, getChapters } from '../api/mangadex';
+import { getManga, getChapters, getPopular } from '../api/softkomik';
+import Icon from '../components/Icon';
 import Loading from '../components/Loading';
+import MangaCard from '../components/MangaCard';
+import { getFriendlyError } from '../lib/errors';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePageMeta } from '../hooks/usePageMeta';
 
 function formatTanggal(iso) {
   if (!iso) return '';
-  const d = new Date(iso);
-  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-// Label tombol "Kembali" berdasarkan halaman asal (disimpan lewat state Link).
 function getBackLabel(from) {
-  if (!from) return '← Kembali';
-  if (from.startsWith('/kategori')) return '← Kembali ke Kategori';
-  if (from.startsWith('/cari')) return '← Kembali ke Pencarian';
-  if (from.startsWith('/favorit')) return '← Kembali ke Favorit';
-  if (from.startsWith('/riwayat')) return '← Kembali ke Riwayat';
-  if (from === '/') return '← Kembali ke Beranda';
-  return '← Kembali';
+  if (from?.startsWith('/kategori')) return 'Kembali ke Kategori';
+  if (from?.startsWith('/cari')) return 'Kembali ke Pencarian';
+  if (from?.startsWith('/favorit')) return 'Kembali ke Favorit';
+  if (from?.startsWith('/riwayat')) return 'Kembali ke Riwayat';
+  if (from === '/') return 'Kembali ke Beranda';
+  return 'Kembali';
 }
 
 export default function Detail() {
@@ -30,189 +30,130 @@ export default function Detail() {
   const [chapters, setChapters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [coverFailed, setCoverFailed] = useState(false);
+  const [popular, setPopular] = useState([]);
   const [favorit, setFavorit] = useLocalStorage('webkomik_favorit', []);
-
   const isFavorit = favorit.some((f) => f.id === id);
-
-  // Halaman asal (mis. "/kategori?format=manhua") dikirim oleh MangaCard via state.
   const backTo = location.state?.from;
-  const backLabel = getBackLabel(backTo);
 
-  // Kembali ke halaman sebelumnya; fallback ke Beranda jika dibuka langsung
-  // (tidak ada riwayat navigasi internal).
   const goBack = () => {
-    if (backTo) {
-      navigate(backTo);
-    } else if (window.history.length > 1) {
-      navigate(-1);
-    } else {
-      navigate('/');
-    }
+    if (backTo) navigate(backTo);
+    else if (window.history.length > 1) navigate(-1);
+    else navigate('/');
   };
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError(null);
+    setManga(null);
+    setChapters([]);
+    setCoverFailed(false);
     (async () => {
       try {
-        const [m, c] = await Promise.all([getManga(id), getChapters(id)]);
+        const [data, list] = await Promise.all([getManga(id), getChapters(id)]);
         if (!active) return;
-        setManga(m);
-        setChapters(c);
-      } catch (e) {
-        if (active) setError(e.message);
+        setManga(data);
+        setChapters(list);
+      } catch (caught) {
+        if (active) setError(caught);
       } finally {
         if (active) setLoading(false);
       }
     })();
-    return () => {
-      active = false;
-    };
-  }, [id]);
+    return () => { active = false; };
+  }, [id, retryKey]);
+
+  useEffect(() => {
+    if (!error) return undefined;
+    let active = true;
+    getPopular(4).then(({ results }) => { if (active) setPopular(results); }).catch(() => { if (active) setPopular([]); });
+    return () => { active = false; };
+  }, [error]);
 
   const toggleFavorit = () => {
-    if (isFavorit) {
-      setFavorit(favorit.filter((f) => f.id !== id));
-    } else {
-      setFavorit([
-        ...favorit,
-        { id: manga.id, title: manga.title, cover: manga.cover },
-      ]);
-    }
+    if (isFavorit) setFavorit(favorit.filter((item) => item.id !== id));
+    else setFavorit([...favorit, { id: manga.id, title: manga.title, cover: manga.cover }]);
   };
 
-  // SEO: judul & deskripsi mengikuti data komik yang dimuat
   usePageMeta(
-    manga ? `${manga.title} — WebKomik` : 'Detail Komik — WebKomik',
-    manga?.description
-      ? manga.description.replace(/\s+/g, ' ').slice(0, 160)
-      : 'Detail komik, sinopsis, dan daftar chapter bahasa Indonesia di WebKomik.'
+    manga ? `${manga.title} | WebKomik` : 'Detail Komik | WebKomik',
+    manga?.description ? manga.description.replace(/\s+/g, ' ').slice(0, 160) : 'Detail komik, sinopsis, dan daftar chapter bahasa Indonesia di WebKomik.'
   );
 
-  if (loading) return <Loading label="Memuat detail komik..." />;
-  if (error) return <p className="p-8 text-red-400">Gagal memuat: {error}</p>;
-  if (!manga) return <p className="p-8 text-gray-500 dark:text-gray-400">Komik tidak ditemukan.</p>;
+  if (loading) return <div role="status" aria-live="polite"><Loading label="Memuat detail komik..." /></div>;
+  if (error || !manga) {
+    const friendly = getFriendlyError(error || { status: 404, code: 'NOT_FOUND' }, 'Detail komik gagal dimuat', 'Komik tidak ditemukan');
+    return (
+      <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+        <section className="flex min-h-[360px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-10">
+          <Icon name="alert-circle" size={32} className="text-accent-text" />
+          <h1 className="mt-4 text-2xl font-bold text-text">{friendly.title}</h1>
+          <p className="mt-2 max-w-lg text-text-muted">{friendly.message}</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="btn-primary"><Icon name="refresh" />Coba lagi</button>
+            <Link to="/" className="btn-ghost"><Icon name="arrow-left" />Kembali ke Beranda</Link>
+          </div>
+        </section>
+        {popular.length > 0 && <section className="mt-16" aria-labelledby="detail-popular">
+          <h2 id="detail-popular" className="mb-6 text-3xl font-bold tracking-tight text-text md:text-[2.5rem] md:leading-tight">Komik populer</h2>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 md:gap-5">
+            {popular.slice(0, 4).map((item, index) => <MangaCard key={item.id} manga={item} priority={index < 4} />)}
+          </div>
+        </section>}
+      </main>
+    );
+  }
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8">
-      {/* Tombol kembali */}
-      <button
-        type="button"
-        onClick={goBack}
-        className="mb-4 inline-flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-600 transition hover:border-accent hover:text-accent dark:border-dark-600 dark:text-gray-300"
-      >
-        {backLabel}
+    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+      <button type="button" onClick={goBack} className="mb-6 inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-sm text-text-muted transition-colors hover:text-text">
+        <Icon name="arrow-left" />{getBackLabel(backTo)}
       </button>
 
-      <div className="mb-8 flex flex-col gap-6 md:flex-row">
-        {/* Cover */}
-        <div className="w-48 shrink-0 overflow-hidden rounded-xl border border-gray-200 dark:border-dark-700 md:w-56">
-          {manga.cover ? (
-            <img src={manga.cover} alt={manga.title} className="w-full" />
+      <section className="mb-10 flex flex-col gap-6 sm:flex-row">
+        <div className="aspect-[3/4] w-48 shrink-0 overflow-hidden rounded-xl border border-border bg-cover-fallback sm:w-56 lg:w-60">
+          {manga.cover && !coverFailed ? (
+            <img src={manga.cover} alt={`Sampul ${manga.title}`} loading="eager" fetchPriority="high" decoding="async" onError={() => setCoverFailed(true)} className="h-full w-full object-cover" />
           ) : (
-            <div className="flex aspect-[3/4] items-center justify-center bg-gray-100 dark:bg-dark-800 text-5xl">
-              📕
-            </div>
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-text-muted"><Icon name="book-open" size={36} /><span className="text-sm">Sampul belum tersedia</span></div>
           )}
         </div>
 
-        {/* Info */}
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold md:text-3xl">{manga.title}</h1>
-
-          {manga.altTitles?.length > 0 && (
-            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{manga.altTitles.join(' · ')}</p>
-          )}
-
-          <div className="mt-3 flex flex-wrap gap-2 text-xs">
-            {manga.year && (
-              <span className="rounded bg-gray-100 px-2 py-1 dark:bg-dark-700">{manga.year}</span>
-            )}
-            {manga.status && (
-              <span className="rounded bg-gray-100 px-2 py-1 capitalize dark:bg-dark-700">
-                {manga.status === 'ongoing' ? 'Ongoing' : 'Selesai'}
-              </span>
-            )}
-            {manga.originalLanguage && (
-              <span className="rounded bg-gray-100 px-2 py-1 uppercase dark:bg-dark-700">
-                {manga.originalLanguage}
-              </span>
-            )}
-            {manga.authors?.length > 0 && (
-              <span className="rounded bg-gray-100 px-2 py-1 dark:bg-dark-700">
-                ✍️ {manga.authors.join(', ')}
-              </span>
-            )}
+        <div className="min-w-0 flex-1">
+          <h1 className="text-balance text-3xl font-bold text-text md:text-4xl">{manga.title}</h1>
+          {manga.altTitles?.length > 0 && <p className="mt-2 text-sm leading-relaxed text-text-muted">{manga.altTitles.join(', ')}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {manga.year && <span className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-text-muted">{manga.year}</span>}
+            {manga.status && <span className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm capitalize text-text-muted">{manga.status === 'ongoing' ? 'Ongoing' : 'Selesai'}</span>}
+            {(manga.type || manga.originalLanguage) && <span className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm capitalize text-text-muted">{manga.type || manga.originalLanguage}</span>}
+            {manga.authors?.map((author) => <span key={author} className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-text-muted"><Icon name="pen-line" size={16} />{author}</span>)}
           </div>
-
-          {manga.genres?.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {manga.genres.map((g) => (
-                <span
-                  key={g}
-                  className="rounded-full border border-gray-300 px-2.5 py-0.5 text-xs text-gray-600 dark:border-dark-600 dark:text-gray-300"
-                >
-                  {g}
-                </span>
-              ))}
-            </div>
-          )}
-
-          <button
-            onClick={toggleFavorit}
-            className={`mt-4 ${
-              isFavorit ? 'btn-ghost' : 'btn-primary'
-            }`}
-          >
-            {isFavorit ? '★ Tersimpan di Favorit' : '☆ Tambah ke Favorit'}
-          </button>
-
-          {manga.description && (
-            <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-gray-600 dark:text-gray-300">
-              {manga.description}
-            </p>
-          )}
+          {manga.genres?.length > 0 && <div className="mt-4 flex flex-wrap gap-2">{manga.genres.map((genre) => <span key={genre} className="inline-flex min-h-[44px] items-center rounded-full border border-border bg-surface px-3 py-1.5 text-sm text-text-muted transition-colors hover:border-accent hover:text-accent-text">{genre}</span>)}</div>}
+          <button type="button" onClick={toggleFavorit} aria-pressed={isFavorit} className={`mt-5 ${isFavorit ? 'btn-ghost' : 'btn-primary'}`}><Icon name="bookmark" filled={isFavorit} />{isFavorit ? 'Tersimpan di favorit' : 'Tambah ke favorit'}</button>
+          {manga.description && <p className="mt-5 whitespace-pre-line text-base leading-relaxed text-text-muted">{manga.description}</p>}
         </div>
-      </div>
+      </section>
 
-      {/* Daftar Chapter */}
-      <section>
-        <h2 className="mb-4 text-xl font-bold">
-          Daftar Chapter{' '}
-          <span className="text-sm font-normal text-gray-500 dark:text-gray-400">
-            ({chapters.length} chapter bahasa Indonesia)
-          </span>
-        </h2>
-
+      <section className="mt-28">
+        <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
+          <h2 className="text-2xl font-bold text-text md:text-[2.5rem] md:leading-tight">Daftar Chapter</h2>
+          <span className="text-sm text-text-muted">{chapters.length} chapter</span>
+        </div>
         {chapters.length === 0 ? (
-          <p className="py-8 text-center text-gray-500 dark:text-gray-400">
-            Belum ada chapter bahasa Indonesia untuk komik ini.
-          </p>
+          <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-border bg-surface px-4 text-center text-text-muted"><Icon name="book-open" size={28} /><p className="mt-3">Belum ada chapter bahasa Indonesia untuk komik ini.</p></div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-gray-200 dark:border-dark-700">
-            {[...chapters].reverse().map((c, idx) => (
-              <Link
-                key={c.id}
-                to={`/komik/${id}/baca/${c.id}`}
-                className={`flex items-center justify-between gap-4 px-4 py-3 text-sm transition hover:bg-gray-100 dark:hover:bg-dark-700 ${
-                  idx % 2 === 0 ? 'bg-white dark:bg-dark-800' : 'bg-gray-50 dark:bg-dark-900'
-                }`}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="shrink-0 font-medium text-accent">
-                    Ch. {c.chapter || '?'}
-                  </span>
-                  {c.title && <span className="truncate text-gray-600 dark:text-gray-300">{c.title}</span>}
-                </div>
-                <div className="hidden shrink-0 items-center gap-3 text-xs text-gray-500 sm:flex">
-                  <span>{c.group}</span>
-                  <span>{formatTanggal(c.publishAt)}</span>
-                </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {[...chapters].reverse().map((chapter) => (
+              <Link key={chapter.id} to={`/komik/${id}/baca/${chapter.id}`} className="flex min-h-[52px] items-center justify-between gap-4 rounded-lg border border-border bg-surface px-4 py-3 text-sm transition-colors hover:bg-surface-muted focus-visible:bg-surface-muted">
+                <div className="flex min-w-0 items-center gap-3"><span className="shrink-0 font-bold text-accent-text">Ch. {chapter.chapter || '?'}</span>{chapter.title && <span className="truncate text-text">{chapter.title}</span>}</div>
+                <div className="hidden shrink-0 items-center gap-3 text-xs text-text-subtle sm:flex"><span>{chapter.group}</span><span>{formatTanggal(chapter.publishAt)}</span></div>
               </Link>
             ))}
           </div>
         )}
       </section>
-    </div>
+    </main>
   );
 }
