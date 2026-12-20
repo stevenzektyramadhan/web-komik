@@ -84,7 +84,7 @@ export default function Riwayat() {
   };
   const recommendations = popular.length > 0 && <section className="mt-28">
     <h2 className="text-3xl font-bold tracking-tight text-text md:text-[2.5rem] md:leading-tight">Mungkin kamu suka</h2>
-    <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4 md:gap-5">
+    <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
       {popular.slice(0, 6).map((manga, index) => <MangaCard key={manga.id} manga={manga} priority={index < 6} />)}
     </div>
   </section>;

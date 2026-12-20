@@ -1,4 +1,4 @@
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import Icon from './Icon';
 
 const links = [
@@ -10,11 +10,6 @@ const links = [
 ];
 
 export default function BottomNav() {
-  const { pathname } = useLocation();
-
-  // Reader memakai toolbar sendiri; bottom bar akan menutupi gambar chapter.
-  if (/^\/komik\/[^/]+\/baca\//.test(pathname)) return null;
-
   return (
     <nav
       aria-label="Navigasi utama"
