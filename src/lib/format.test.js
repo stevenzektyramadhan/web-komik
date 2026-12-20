@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPosisi, parseChapterLabel, progressPersen } from '../lib/format';
+import { filterAndSortChapters, formatPosisi, parseChapterLabel, progressPersen } from '../lib/format';
 
 describe('formatPosisi', () => {
   it('memformat posisi mode halaman', () => {
@@ -58,5 +58,28 @@ describe('parseChapterLabel', () => {
   it('mengembalikan kosong jika input tidak valid', () => {
     expect(parseChapterLabel('')).toEqual({ label: '', isEnd: false });
     expect(parseChapterLabel(null)).toEqual({ label: '', isEnd: false });
+  });
+});
+
+describe('filterAndSortChapters', () => {
+  const sample = [
+    { id: '031', chapter: '31', title: '' },
+    { id: '010', chapter: '10', title: '' },
+    { id: '001', chapter: '1', title: '' },
+    { id: '019', chapter: '19', title: '' },
+    { id: '001.5', chapter: '1.5', title: '' },
+    { id: '021', chapter: '21', title: '' },
+    { id: '011', chapter: '11', title: '' },
+    { id: '005', chapter: '5', title: 'Part 1' },
+  ];
+
+  it('mengurutkan exact match lalu prefix lalu substring saat mencari "1"', () => {
+    const result = filterAndSortChapters(sample, '1', true).map((c) => c.chapter);
+    expect(result).toEqual(['1', '1.5', '10', '11', '19', '21', '31', '5']);
+  });
+
+  it('menghormati arah sortir saat query kosong', () => {
+    expect(filterAndSortChapters(sample, '', true)[0].chapter).toBe('31');
+    expect(filterAndSortChapters(sample, '', false)[0].chapter).toBe('1');
   });
 });

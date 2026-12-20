@@ -70,7 +70,8 @@ function BacaReader({ id, chapterId }) {
 
   const furthestRef = useRef(0);
   const pageRefs = useRef([]);
-  const ignoreObserverUntilRef = useRef(0);
+  const jumpingRef = useRef(false);
+  const jumpTimerRef = useRef(null);
   const suppressAutoLoadRef = useRef(false);
   const suppressTimeoutRef = useRef(null);
   const autoLoadingRef = useRef(false);
@@ -87,8 +88,24 @@ function BacaReader({ id, chapterId }) {
     }, 700);
   };
 
+  const jumpToPageInScroll = (targetPage) => {
+    jumpingRef.current = true;
+    scheduleSuppressClear();
+    if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        pageRefs.current[targetPage]?.scrollIntoView({ block: 'start' });
+        jumpTimerRef.current = window.setTimeout(() => {
+          pageRefs.current[targetPage]?.scrollIntoView({ block: 'start' });
+          jumpingRef.current = false;
+        }, 350);
+      });
+    });
+  };
+
   useEffect(() => () => {
     if (suppressTimeoutRef.current) clearTimeout(suppressTimeoutRef.current);
+    if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -144,13 +161,7 @@ function BacaReader({ id, chapterId }) {
         setPage(restoredPage);
 
         if (modeRef.current === 'gulir' && restoredPage > 0) {
-          ignoreObserverUntilRef.current = Date.now() + 450;
-          scheduleSuppressClear();
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              pageRefs.current[restoredPage]?.scrollIntoView({ block: 'start' });
-            });
-          });
+          jumpToPageInScroll(restoredPage);
         }
       } catch (e) {
         if (active) setError(e);
@@ -177,31 +188,67 @@ function BacaReader({ id, chapterId }) {
     'Baca komik manga, manhwa, dan manhua bahasa Indonesia secara gratis di WebKomik.'
   );
 
-  // Simpan progres riwayat secara monotonik: tidak pernah mundur saat ganti mode atau scroll ke atas.
-  useEffect(() => {
+  const upsertHistory = ({ markRead = false } = {}) => {
     if (loading || !manga || !chapterInfo || images.length === 0) return;
     furthestRef.current = Math.max(furthestRef.current, page);
     const furthestPage = furthestRef.current;
     const total = images.length;
     const progress = Math.min(99, Math.round(((furthestPage + 1) / total) * 100));
     const chapterNumber = getNumericChapter(chapterInfo.chapter, chapterId);
+    const isCompleted = markRead || furthestPage >= total - 1;
 
-    setRiwayat((prev) => [
-      {
-        id,
-        title: manga.title,
-        cover: manga.cover,
-        chapter: chapterInfo.chapter,
-        chapterId,
-        chapterNumber,
-        pageIdx: furthestPage,
-        totalPages: total,
-        progress,
-        at: Date.now(),
-      },
-      ...prev.filter((r) => r.id !== id),
-    ].slice(0, 50));
-  }, [loading, manga, chapterInfo, images.length, page, id, chapterId, setRiwayat]);
+    setRiwayat((prev) => {
+      const existing = prev.find((r) => r.id === id);
+      let nextReadChapters = Array.isArray(existing?.readChapters)
+        ? [...existing.readChapters]
+        : undefined;
+      let nextReadChapterIds = Array.isArray(existing?.readChapterIds)
+        ? [...existing.readChapterIds]
+        : undefined;
+
+      if (isCompleted) {
+        if (!nextReadChapters) nextReadChapters = [];
+        if (!nextReadChapterIds) nextReadChapterIds = [];
+        if (typeof chapterNumber === 'number' && !nextReadChapters.includes(chapterNumber)) {
+          nextReadChapters.push(chapterNumber);
+        }
+        if (chapterId && !nextReadChapterIds.includes(chapterId)) {
+          nextReadChapterIds.push(chapterId);
+        }
+      }
+
+      return [
+        {
+          id,
+          title: manga.title,
+          cover: manga.cover,
+          chapter: chapterInfo.chapter,
+          chapterId,
+          chapterNumber,
+          pageIdx: furthestPage,
+          totalPages: total,
+          progress,
+          at: Date.now(),
+          ...(nextReadChapters ? { readChapters: nextReadChapters } : {}),
+          ...(nextReadChapterIds ? { readChapterIds: nextReadChapterIds } : {}),
+        },
+        ...prev.filter((r) => r.id !== id),
+      ].slice(0, 50);
+    });
+  };
+
+  const upsertHistoryRef = useRef(upsertHistory);
+  upsertHistoryRef.current = upsertHistory;
+
+  const markCurrentChapterRead = () => {
+    upsertHistoryRef.current({ markRead: true });
+  };
+
+  // Simpan progres riwayat secara monotonik: tidak pernah mundur saat ganti mode atau scroll ke atas.
+  useEffect(() => {
+    if (loading || !manga || !chapterInfo || images.length === 0) return;
+    upsertHistoryRef.current();
+  }, [loading, manga, chapterInfo, images.length, page, id, chapterId]);
 
   const switchMode = (nextMode) => {
     if (nextMode === mode) return;
@@ -213,14 +260,10 @@ function BacaReader({ id, chapterId }) {
     }
 
     if (nextMode === 'gulir') {
-      ignoreObserverUntilRef.current = Date.now() + 450;
-      scheduleSuppressClear();
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          pageRefs.current[page]?.scrollIntoView({ block: 'start' });
-        });
-      });
+      jumpToPageInScroll(page);
     } else {
+      if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+      jumpingRef.current = false;
       window.scrollTo(0, 0);
     }
   };
@@ -230,7 +273,7 @@ function BacaReader({ id, chapterId }) {
     if (mode !== 'gulir' || loading || images.length === 0) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (Date.now() < ignoreObserverUntilRef.current) return;
+        if (jumpingRef.current) return;
         for (const entry of entries) {
           if (entry.isIntersecting) {
             const nextIndex = Number(entry.target.dataset.index);
@@ -264,6 +307,7 @@ function BacaReader({ id, chapterId }) {
       if (pos >= 0.9) {
         autoLoadingRef.current = true;
         setAutoLoading(true);
+        upsertHistoryRef.current({ markRead: true });
         navigate(`/komik/${id}/baca/${nc.id}`);
       }
     };
@@ -284,8 +328,12 @@ function BacaReader({ id, chapterId }) {
     const goNext = () => {
       if (mode === 'halaman') {
         if (page < images.length - 1) setPage((p) => Math.min(images.length - 1, p + 1));
-        else if (nextChapter) navigate(`/komik/${id}/baca/${nextChapter.id}`);
+        else if (nextChapter) {
+          upsertHistoryRef.current({ markRead: true });
+          navigate(`/komik/${id}/baca/${nextChapter.id}`);
+        }
       } else if (nextChapter) {
+        upsertHistoryRef.current({ markRead: true });
         navigate(`/komik/${id}/baca/${nextChapter.id}`);
       }
     };
@@ -381,6 +429,7 @@ function BacaReader({ id, chapterId }) {
             {nextChapter && (
               <Link
                 to={`/komik/${id}/baca/${nextChapter.id}`}
+                onClick={markCurrentChapterRead}
                 className="icon-button hidden sm:inline-flex"
                 aria-label="Chapter berikutnya"
                 title={`Chapter berikutnya, ${parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. ?'}`}
@@ -435,7 +484,11 @@ function BacaReader({ id, chapterId }) {
                 ref={(el) => {
                   pageRefs.current[index] = el;
                 }}
-                className={!isLoaded && !isFailed ? 'aspect-[2/3] w-full animate-pulse bg-surface-muted' : 'w-full'}
+                className={
+                  !isLoaded && !isFailed
+                    ? 'aspect-[2/3] w-full scroll-mt-20 animate-pulse bg-surface-muted sm:scroll-mt-16'
+                    : 'w-full scroll-mt-20 sm:scroll-mt-16'
+                }
               >
                 {isFailed ? (
                   imageFallback
@@ -443,8 +496,8 @@ function BacaReader({ id, chapterId }) {
                   <img
                     src={imgServer.getImageUrl(image)}
                     alt={`Halaman ${index + 1} ${manga?.title || ''} ${chapterLabelText}`}
-                    loading={index < 2 ? 'eager' : 'lazy'}
-                    fetchPriority={index < 2 ? 'high' : undefined}
+                    loading={Math.abs(index - page) <= 2 ? 'eager' : 'lazy'}
+                    fetchPriority={index === page ? 'high' : undefined}
                     decoding="async"
                     onLoad={() => setLoadedImages((loaded) => new Set(loaded).add(index))}
                     onError={() => setFailedImages((failed) => new Set(failed).add(index))}
@@ -464,6 +517,7 @@ function BacaReader({ id, chapterId }) {
               ) : (
                 <Link
                   to={`/komik/${id}/baca/${nextChapter.id}`}
+                  onClick={markCurrentChapterRead}
                   className="inline-flex min-h-[44px] items-center gap-2 text-accent-text hover:underline"
                 >
                   Lanjutkan ke {parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. ?'}
@@ -529,7 +583,7 @@ function BacaReader({ id, chapterId }) {
           Kembali ke daftar chapter
         </Link>
         {nextChapter ? (
-          <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="btn-primary px-3 text-xs sm:text-sm">
+          <Link to={`/komik/${id}/baca/${nextChapter.id}`} onClick={markCurrentChapterRead} className="btn-primary px-3 text-xs sm:text-sm">
             Lanjutkan ke {parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. ?'}
             <Icon name="chevron-right" />
           </Link>

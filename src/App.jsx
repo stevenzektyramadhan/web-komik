@@ -1,9 +1,15 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import BottomNav from './components/BottomNav';
 import Loading from './components/Loading';
 import BackToTop from './components/BackToTop';
+import {
+  BerandaSkeleton,
+  ComicGridSkeleton,
+  DetailSkeleton,
+  ReaderSkeleton,
+} from './components/Skeletons';
 import Beranda from './pages/Beranda';
 
 const Kategori = lazy(() => import('./pages/Kategori'));
@@ -48,6 +54,48 @@ function Footer() {
   );
 }
 
+function RouteFallback({ pathname }) {
+  if (pathname === '/') return <BerandaSkeleton />;
+  if (/^\/komik\/[^/]+\/baca\//.test(pathname)) return <ReaderSkeleton />;
+  if (/^\/komik\/[^/]+/.test(pathname)) return <DetailSkeleton />;
+  if (pathname === '/kategori' || pathname === '/cari') {
+    return (
+      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+        <ComicGridSkeleton count={12} label="Memuat halaman..." />
+      </div>
+    );
+  }
+  return <Loading label="Memuat halaman..." />;
+}
+
+function UpdateToast() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const onUpdated = () => setVisible(true);
+    window.addEventListener('webkomik:sw-updated', onUpdated);
+    return () => window.removeEventListener('webkomik:sw-updated', onUpdated);
+  }, []);
+
+  if (!visible) return null;
+
+  return (
+    <div
+      role="status"
+      className="fixed bottom-20 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center justify-between gap-4 rounded-xl border border-border bg-surface px-4 py-2 text-sm text-text shadow-lg md:bottom-6 md:w-auto"
+    >
+      <span>Versi baru tersedia</span>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="min-h-[44px] px-2 font-semibold text-accent-text hover:underline"
+      >
+        Muat ulang
+      </button>
+    </div>
+  );
+}
+
 export default function App() {
   const { pathname } = useLocation();
   const isReaderRoute = /^\/komik\/[^/]+\/baca\//.test(pathname);
@@ -59,7 +107,7 @@ export default function App() {
       </a>
       {!isReaderRoute && <Navbar />}
       <main id="main-content" className="flex-1">
-        <Suspense fallback={<Loading label="Memuat halaman..." />}>
+        <Suspense fallback={<RouteFallback pathname={pathname} />}>
           <Routes>
             <Route path="/" element={<Beranda />} />
             <Route path="/kategori" element={<Kategori />} />
@@ -76,6 +124,7 @@ export default function App() {
       </main>
       <BottomNav />
       <BackToTop />
+      <UpdateToast />
       <Footer />
     </div>
   );

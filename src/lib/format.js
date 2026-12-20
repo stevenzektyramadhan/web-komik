@@ -47,3 +47,66 @@ export function parseChapterLabel(chapter) {
     isEnd,
   };
 }
+
+export function getChapterNumber(chapter) {
+  const raw = String(chapter?.chapter ?? chapter?.id ?? '')
+    .trim()
+    .replace(/^ch\.?\s*/i, '')
+    .replace(/^0+(?=\d)/, '');
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) ? value : Number.NaN;
+}
+
+export function filterAndSortChapters(chapters, query, desc = true) {
+  const list = Array.isArray(chapters) ? chapters : [];
+  const q = String(query || '').trim().toLowerCase();
+
+  if (!q) {
+    return [...list].sort((a, b) => {
+      const aNum = getChapterNumber(a);
+      const bNum = getChapterNumber(b);
+      if (Number.isFinite(aNum) && Number.isFinite(bNum)) {
+        return desc ? bNum - aNum : aNum - bNum;
+      }
+      return desc
+        ? String(b.id).localeCompare(String(a.id))
+        : String(a.id).localeCompare(String(b.id));
+    });
+  }
+
+  const getNumStr = (chapter) => {
+    const num = getChapterNumber(chapter);
+    if (Number.isFinite(num)) return String(num);
+    return String(chapter?.chapter || chapter?.id || '')
+      .trim()
+      .replace(/^ch\.?\s*/i, '')
+      .replace(/^0+(?=\d)/, '')
+      .toLowerCase();
+  };
+
+  const rank = (chapter) => {
+    const numStr = getNumStr(chapter);
+    if (numStr === q) return 0;
+    if (numStr.startsWith(q)) return 1;
+    if (numStr.includes(q)) return 2;
+    return 3;
+  };
+
+  return list
+    .filter((chapter) => {
+      const numStr = getNumStr(chapter);
+      const rawCh = String(chapter?.chapter || '').toLowerCase();
+      const title = String(chapter?.title || '').toLowerCase();
+      return numStr.includes(q) || rawCh.includes(q) || title.includes(q);
+    })
+    .sort((a, b) => {
+      const rankDiff = rank(a) - rank(b);
+      if (rankDiff !== 0) return rankDiff;
+      const aNum = getChapterNumber(a);
+      const bNum = getChapterNumber(b);
+      if (Number.isFinite(aNum) && Number.isFinite(bNum)) {
+        return aNum - bNum;
+      }
+      return String(a.id).localeCompare(String(b.id));
+    });
+}

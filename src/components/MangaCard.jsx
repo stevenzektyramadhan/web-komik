@@ -15,16 +15,12 @@ export default function MangaCard({ manga, priority = false }) {
   }, [manga.cover, manga.id]);
 
   return (
-    <Link
-      to={`/komik/${manga.id}`}
-      state={{ from }}
-      className="group card-hover block overflow-hidden rounded-xl border border-border bg-surface focus-visible:outline-none active:opacity-90"
-    >
+    <article className="group card-hover relative overflow-hidden rounded-xl border border-border bg-surface focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-2 focus-within:ring-offset-bg active:opacity-90">
       <div className={`relative aspect-[3/4] overflow-hidden bg-cover-fallback ${manga.cover && !imageFailed && !imageLoaded ? 'animate-pulse' : ''}`}>
         {manga.cover && !imageFailed ? (
           <img
             src={manga.cover}
-            alt={manga.title ? `Sampul ${manga.title}` : ''}
+            alt=""
             loading={priority ? 'eager' : 'lazy'}
             fetchPriority={priority ? 'high' : 'auto'}
             decoding="async"
@@ -45,9 +41,15 @@ export default function MangaCard({ manga, priority = false }) {
         )}
       </div>
       <div className="p-3">
-        <p className="line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-snug text-text transition-colors group-hover:text-accent-text">
-          {manga.title}
-        </p>
+        <h3 className="line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-snug text-text transition-colors group-hover:text-accent-text">
+          <Link
+            to={`/komik/${manga.id}`}
+            state={{ from }}
+            className="after:absolute after:inset-0 focus-visible:outline-none"
+          >
+            {manga.title}
+          </Link>
+        </h3>
         <ComicMeta
           chapter={manga.latestChapter}
           type={manga.type}
@@ -55,6 +57,6 @@ export default function MangaCard({ manga, priority = false }) {
           className="mt-1"
         />
       </div>
-    </Link>
+    </article>
   );
 }

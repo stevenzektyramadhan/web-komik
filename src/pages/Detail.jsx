@@ -5,18 +5,9 @@ import Icon from '../components/Icon';
 import { DetailSkeleton } from '../components/Skeletons';
 import MangaCard from '../components/MangaCard';
 import { getFriendlyError } from '../lib/errors';
-import { parseChapterLabel } from '../lib/format';
+import { filterAndSortChapters, getChapterNumber, parseChapterLabel } from '../lib/format';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePageMeta } from '../hooks/usePageMeta';
-
-function getChapterNumber(chapter) {
-  const raw = String(chapter?.chapter || chapter?.id || '')
-    .trim()
-    .replace(/^ch\.?\s*/i, '')
-    .replace(/^0+(?=\d)/, '');
-  const value = Number.parseFloat(raw);
-  return Number.isFinite(value) ? value : Number.NaN;
-}
 
 function formatTanggal(iso) {
   if (!iso) return '';
@@ -57,26 +48,10 @@ export default function Detail() {
   const latestChapter = chapters[chapters.length - 1] || null;
   const backTo = location.state?.from;
 
-  const visibleChapters = useMemo(() => {
-    const q = chapterQuery.trim().toLowerCase();
-    const filtered = q
-      ? chapters.filter(
-          (chapter) =>
-            String(chapter.chapter || '').toLowerCase().includes(q) ||
-            String(chapter.title || '').toLowerCase().includes(q)
-        )
-      : chapters;
-    return [...filtered].sort((a, b) => {
-      const aNum = getChapterNumber(a);
-      const bNum = getChapterNumber(b);
-      if (Number.isFinite(aNum) && Number.isFinite(bNum)) {
-        return chapterDesc ? bNum - aNum : aNum - bNum;
-      }
-      return chapterDesc
-        ? String(b.id).localeCompare(String(a.id))
-        : String(a.id).localeCompare(String(b.id));
-    });
-  }, [chapters, chapterQuery, chapterDesc]);
+  const visibleChapters = useMemo(
+    () => filterAndSortChapters(chapters, chapterQuery, chapterDesc),
+    [chapters, chapterQuery, chapterDesc]
+  );
 
   const goBack = () => {
     if (backTo) navigate(backTo);
@@ -273,13 +248,24 @@ export default function Detail() {
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {visibleChapters.map((chapter) => {
               const { label: chLabel, isEnd } = parseChapterLabel(chapter.chapter || chapter.id);
+              const hasExplicitReadList =
+                Array.isArray(historyEntry?.readChapters) ||
+                Array.isArray(historyEntry?.readChapterIds);
               const isLastRead = historyEntry?.chapterId === chapter.id;
               const chNum = getChapterNumber(chapter);
-              const isRead =
-                !isLastRead &&
-                Number.isFinite(historyChapterNum) &&
-                Number.isFinite(chNum) &&
-                chNum < historyChapterNum;
+              const isRead = isLastRead
+                ? false
+                : hasExplicitReadList
+                  ? Boolean(
+                      (Array.isArray(historyEntry.readChapterIds) &&
+                        historyEntry.readChapterIds.includes(chapter.id)) ||
+                        (Number.isFinite(chNum) &&
+                          Array.isArray(historyEntry.readChapters) &&
+                          historyEntry.readChapters.includes(chNum))
+                    )
+                  : Number.isFinite(historyChapterNum) &&
+                    Number.isFinite(chNum) &&
+                    chNum < historyChapterNum;
               return (
                 <Link
                   key={chapter.id}
@@ -307,7 +293,9 @@ export default function Detail() {
                     {chapter.title && <span className={`truncate ${isRead ? 'text-text-subtle' : 'text-text'}`}>{chapter.title}</span>}
                   </div>
                   <div className="flex shrink-0 items-center gap-2 text-xs text-text-subtle">
-                    {isRead && <span aria-label="Sudah dibaca">✓</span>}
+                    {isRead && !isLastRead && (
+                      <span className="shrink-0 font-semibold text-emerald-600 dark:text-emerald-400" aria-label="Sudah dibaca">✓</span>
+                    )}
                     <span className="hidden sm:inline">{chapter.group}</span>
                     <span className="hidden sm:inline">{formatTanggal(chapter.publishAt)}</span>
                   </div>
