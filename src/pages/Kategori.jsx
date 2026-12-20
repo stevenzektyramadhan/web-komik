@@ -12,7 +12,7 @@ const FORMATS = [
   { key: 'manhwa', label: 'Manhwa' },
   { key: 'manhua', label: 'Manhua' },
 ];
-const LIMIT = 8;
+const LIMIT = 12;
 
 export default function Kategori() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -77,7 +77,7 @@ export default function Kategori() {
   const visibleGenres = showAllGenres ? genres : genres.slice(0, 6);
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
       <header>
         <h1 className="text-4xl font-bold tracking-tight text-text md:text-5xl">Kategori</h1>
         <p className="mt-3 text-text-muted">Temukan komik berdasarkan format dan genre.</p>
@@ -114,7 +114,7 @@ export default function Kategori() {
             </div>
           </div>
         ) : <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:gap-5 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
             {list.map((manga, index) => <MangaCard key={manga.id} manga={manga} priority={index < 6} />)}
           </div>
           <div className="mt-8 flex flex-col items-center gap-3">
@@ -140,6 +140,6 @@ export default function Kategori() {
           </div>
         </div>
       </section>}
-    </main>
+    </div>
   );
 }

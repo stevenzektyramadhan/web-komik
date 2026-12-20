@@ -14,6 +14,7 @@ export default function Cari() {
   const query = searchParams.get('q') || '';
   const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
   const [input, setInput] = useState(query);
+  const [hint, setHint] = useState('');
   const [results, setResults] = useState([]);
   const [popular, setPopular] = useState([]);
   const [totalPages, setTotalPages] = useState(1);
@@ -87,7 +88,13 @@ export default function Cari() {
   const handleSubmit = (event) => {
     event.preventDefault();
     const value = input.trim();
-    if (value) updateParams({ q: value, page: 1 });
+    if (!value) {
+      setHint('Ketik judul komik dulu, ya.');
+      inputRef.current?.focus();
+      return;
+    }
+    setHint('');
+    updateParams({ q: value, page: 1 });
   };
   const changePage = (value) => {
     if (value >= 1 && value <= totalPages && value !== page) updateParams({ page: value });
@@ -101,15 +108,20 @@ export default function Cari() {
   </section>;
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
       <header>
         <h1 className="text-4xl font-bold tracking-tight text-text md:text-5xl">Cari Komik</h1>
         <p className="mt-3 text-text-muted">Temukan cerita yang ingin kamu baca.</p>
         <form role="search" onSubmit={handleSubmit} className="mt-6 flex gap-2">
           <label className="sr-only" htmlFor="manga-search">Cari judul komik</label>
-          <input ref={inputRef} id="manga-search" type="search" value={input} onChange={(event) => setInput(event.target.value)} placeholder="Cari judul komik" className="input-field min-h-11 min-w-0 flex-1" />
+          <input ref={inputRef} id="manga-search" type="search" value={input} onChange={(event) => { setInput(event.target.value); if (hint) setHint(''); }} placeholder="Cari judul komik" className="input-field min-h-11 min-w-0 flex-1" />
           <button type="submit" className="btn-primary inline-flex min-h-11 shrink-0 items-center gap-2"><Icon name="search" size={18} />Cari</button>
         </form>
+        {hint && (
+          <p role="status" className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">
+            {hint}
+          </p>
+        )}
       </header>
 
       {!searched ? <>
@@ -142,13 +154,13 @@ export default function Cari() {
             </div>
           </div>
         ) : <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:gap-5 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
             {results.map((manga, index) => <MangaCard key={manga.id} manga={manga} priority={index < 6} />)}
           </div>
           {results.length < 6 && popularSection('Mungkin kamu suka')}
           <div className="mt-8 flex justify-center"><Pagination page={page} totalPages={totalPages} onChange={changePage} /></div>
         </>}
       </section>}
-    </main>
+    </div>
   );
 }

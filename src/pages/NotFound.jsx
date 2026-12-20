@@ -16,7 +16,7 @@ export default function NotFound() {
   }, []);
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
       <section className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-10">
         <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-muted text-accent-text"><Icon name="search-x" size={32} /></div>
         <h1 className="mt-5 text-3xl font-bold tracking-tight text-text md:text-4xl">404, Halaman Tidak Ditemukan</h1>
@@ -32,6 +32,6 @@ export default function NotFound() {
           {popular.slice(0, 4).map((manga, index) => <MangaCard key={manga.id} manga={manga} priority={index < 4} />)}
         </div>
       </section>}
-    </main>
+    </div>
   );
 }

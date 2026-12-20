@@ -34,7 +34,11 @@ export default function Detail() {
   const [coverFailed, setCoverFailed] = useState(false);
   const [popular, setPopular] = useState([]);
   const [favorit, setFavorit] = useLocalStorage('webkomik_favorit', []);
+  const [riwayat] = useLocalStorage('webkomik_riwayat', []);
   const isFavorit = favorit.some((f) => f.id === id);
+  const historyEntry = riwayat.find((item) => item.id === id) || null;
+  const firstChapter = chapters[0] || null;
+  const latestChapter = chapters[chapters.length - 1] || null;
   const backTo = location.state?.from;
 
   const goBack = () => {
@@ -74,7 +78,18 @@ export default function Detail() {
 
   const toggleFavorit = () => {
     if (isFavorit) setFavorit(favorit.filter((item) => item.id !== id));
-    else setFavorit([...favorit, { id: manga.id, title: manga.title, cover: manga.cover }]);
+    else {
+      setFavorit([
+        ...favorit,
+        {
+          id: manga.id,
+          title: manga.title,
+          cover: manga.cover,
+          type: manga.type || '',
+          latestChapter: latestChapter?.chapter || '',
+        },
+      ]);
+    }
   };
 
   usePageMeta(
@@ -86,7 +101,7 @@ export default function Detail() {
   if (error || !manga) {
     const friendly = getFriendlyError(error || { status: 404, code: 'NOT_FOUND' }, 'Detail komik gagal dimuat', 'Komik tidak ditemukan');
     return (
-      <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
         <section className="flex min-h-[360px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-10">
           <Icon name="alert-circle" size={32} className="text-accent-text" />
           <h1 className="mt-4 text-2xl font-bold text-text">{friendly.title}</h1>
@@ -102,12 +117,12 @@ export default function Detail() {
             {popular.slice(0, 4).map((item, index) => <MangaCard key={item.id} manga={item} priority={index < 4} />)}
           </div>
         </section>}
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
       <button type="button" onClick={goBack} className="mb-6 inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-sm text-text-muted transition-colors hover:text-text">
         <Icon name="arrow-left" />{getBackLabel(backTo)}
       </button>
@@ -131,7 +146,28 @@ export default function Detail() {
             {manga.authors?.map((author) => <span key={author} className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-text-muted"><Icon name="pen-line" size={16} />{author}</span>)}
           </div>
           {manga.genres?.length > 0 && <div className="mt-4 flex flex-wrap gap-2">{manga.genres.map((genre) => <span key={genre} className="inline-flex min-h-[44px] items-center rounded-full border border-border bg-surface px-3 py-1.5 text-sm text-text-muted transition-colors hover:border-accent hover:text-accent-text">{genre}</span>)}</div>}
-          <button type="button" onClick={toggleFavorit} aria-pressed={isFavorit} className={`mt-5 ${isFavorit ? 'btn-ghost' : 'btn-primary'}`}><Icon name="bookmark" filled={isFavorit} />{isFavorit ? 'Tersimpan di favorit' : 'Tambah ke favorit'}</button>
+          <div className="mt-5 flex flex-wrap gap-3">
+            {(historyEntry?.chapterId || firstChapter) && (
+              <Link
+                to={`/komik/${id}/baca/${historyEntry?.chapterId ?? firstChapter.id}`}
+                className="btn-primary"
+              >
+                <Icon name="book-open" size={18} />
+                {historyEntry?.chapterId
+                  ? `Lanjut baca Ch. ${historyEntry.chapter || '?'}`
+                  : 'Baca dari awal'}
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={toggleFavorit}
+              aria-pressed={isFavorit}
+              className="btn-ghost"
+            >
+              <Icon name="bookmark" filled={isFavorit} />
+              {isFavorit ? 'Tersimpan di favorit' : 'Tambah ke favorit'}
+            </button>
+          </div>
           {manga.description && <p className="mt-5 whitespace-pre-line text-base leading-relaxed text-text-muted">{manga.description}</p>}
         </div>
       </section>
@@ -154,6 +190,6 @@ export default function Detail() {
           </div>
         )}
       </section>
-    </main>
+    </div>
   );
 }

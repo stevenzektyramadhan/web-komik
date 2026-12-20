@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getPopular } from '../api/softkomik';
 import Icon from '../components/Icon';
@@ -9,6 +9,8 @@ import { usePageMeta } from '../hooks/usePageMeta';
 export default function Favorit() {
   const [favorit, setFavorit] = useLocalStorage('webkomik_favorit', []);
   const [popular, setPopular] = useState([]);
+  const [undo, setUndo] = useState(null);
+  const undoTimerRef = useRef(null);
   usePageMeta('Favorit Saya | WebKomik', 'Daftar komik favorit yang kamu simpan di WebKomik.');
 
   useEffect(() => {
@@ -18,7 +20,32 @@ export default function Favorit() {
     return () => { active = false; };
   }, [favorit.length]);
 
-  const hapus = (id) => setFavorit((current) => current.filter((item) => item.id !== id));
+  useEffect(() => () => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+  }, []);
+
+  const removeWithUndo = (item) => {
+    const index = favorit.findIndex((entry) => entry.id === item.id);
+    if (index < 0) return;
+    setFavorit((current) => current.filter((entry) => entry.id !== item.id));
+    setUndo({ item, index });
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = window.setTimeout(() => setUndo(null), 5000);
+  };
+
+  const restore = () => {
+    if (!undo) return;
+    setFavorit((current) => {
+      if (current.some((entry) => entry.id === undo.item.id)) return current;
+      const next = [...current];
+      const targetIndex = Math.min(Math.max(0, undo.index), next.length);
+      next.splice(targetIndex, 0, undo.item);
+      return next;
+    });
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndo(null);
+  };
+
   const recommendations = popular.length > 0 && <section className="mt-28">
     <h2 className="text-3xl font-bold tracking-tight text-text md:text-[2.5rem] md:leading-tight">Mungkin kamu suka</h2>
     <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4 md:gap-5">
@@ -27,7 +54,7 @@ export default function Favorit() {
   </section>;
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
       <header>
         <h1 className="text-4xl font-bold tracking-tight text-text md:text-5xl">Favorit Saya</h1>
         <p className="mt-3 text-text-muted">Komik pilihanmu tersimpan di sini.</p>
@@ -43,15 +70,34 @@ export default function Favorit() {
           </div>
         </section>
         {recommendations}
-      </> : <section className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-3 md:gap-5 lg:grid-cols-6" aria-label="Komik favorit">
+      </> : <section className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6" aria-label="Komik favorit">
         {favorit.map((manga, index) => <div key={manga.id} className="relative">
           <MangaCard manga={manga} priority={index < 6} />
-          <button type="button" onClick={() => hapus(manga.id)} aria-label={`Hapus ${manga.title} dari favorit`}
-            className="absolute right-2 top-2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-overlay/80 text-on-accent hover:bg-accent active:opacity-80">
+          <button
+            type="button"
+            onClick={() => removeWithUndo(manga)}
+            aria-label={`Hapus ${manga.title} dari favorit`}
+            className="absolute right-2 top-2 z-10 grid h-11 w-11 min-h-[44px] min-w-[44px] place-items-center rounded-full bg-overlay/80 text-on-accent hover:bg-accent active:opacity-80"
+          >
             <Icon name="close" size={18} />
           </button>
         </div>)}
       </section>}
-    </main>
+      {undo && (
+        <div
+          role="status"
+          className="fixed bottom-20 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center justify-between gap-4 rounded-xl border border-border bg-surface px-4 py-2 text-sm text-text shadow-lg md:bottom-6 md:w-auto"
+        >
+          <span>Dihapus dari favorit</span>
+          <button
+            type="button"
+            onClick={restore}
+            className="min-h-[44px] px-2 font-semibold text-accent-text hover:underline"
+          >
+            Urungkan
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

@@ -31,8 +31,8 @@ export default function Navbar() {
           <ul className="flex items-center gap-1">
             {links.map((link) => (
               <li key={link.to}>
-                <NavLink to={link.to} end={link.end} className={({ isActive }) => linkClass(isActive)}>
-                  {({ isActive }) => <span aria-current={isActive ? 'page' : undefined}>{link.label}</span>}
+                <NavLink to={link.to} end={Boolean(link.end)} className={({ isActive }) => linkClass(isActive)}>
+                  {link.label}
                 </NavLink>
               </li>
             ))}

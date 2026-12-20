@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { getLatest, getPopular } from '../api/softkomik';
 import MangaCard from '../components/MangaCard';
+import ComicMeta from '../components/ComicMeta';
 import Loading from '../components/Loading';
 import LanjutkanBaca from '../components/LanjutkanBaca';
 import Icon from '../components/Icon';
@@ -9,19 +10,43 @@ import { usePageMeta } from '../hooks/usePageMeta';
 
 function HeroCovers({ covers }) {
   const [failed, setFailed] = useState([]);
-  const rotations = ['-rotate-6 -translate-y-3', 'z-10', 'rotate-6 translate-y-3'];
   if (!covers.length) {
-    return <div className="flex h-[360px] items-center justify-center rounded-2xl bg-surface-muted text-text-subtle lg:h-[700px]" aria-label="Memuat sampul">
-      <span className="flex items-center gap-3"><Icon name="book-open" size={24} /> Memuat sampul</span>
-    </div>;
+    return (
+      <div className="grid w-full grid-cols-3 gap-3 sm:gap-4" aria-label="Memuat sampul">
+        {[0, 1, 2].map((item) => (
+          <div key={item} className="flex aspect-[3/4] items-center justify-center rounded-xl bg-surface-muted text-text-subtle">
+            <Icon name="book-open" size={24} />
+          </div>
+        ))}
+      </div>
+    );
   }
   return (
-    <div className="flex h-[360px] items-center justify-center px-5 sm:h-[440px] lg:h-[700px]" aria-label="Pilihan komik terbaru">
+    <div className="grid w-full grid-cols-3 gap-3 sm:gap-4" aria-label="Pilihan komik terbaru">
       {covers.map((manga, index) => (
-        <Link key={manga.id} to={`/komik/${manga.id}`} className={`relative h-[78%] w-[37%] overflow-hidden rounded-xl border border-border bg-cover-fallback shadow-xl ${rotations[index]} ${index === 1 ? 'z-10' : ''} ${index ? '-ml-[7%]' : 'ml-0'}`}>
-          {!failed[index] && manga.cover ? (
-            <img src={manga.cover} alt={index === 1 ? manga.title : ''} loading="eager" fetchPriority="high" decoding="async" onError={() => setFailed((items) => Object.assign([], items, { [index]: true }))} className="h-full w-full object-cover" />
-          ) : <span className="flex h-full items-center justify-center text-text-subtle"><Icon name="book-open" size={32} /></span>}
+        <Link
+          key={manga.id}
+          to={`/komik/${manga.id}`}
+          aria-label={`Baca ${manga.title}`}
+          className="group block overflow-hidden rounded-xl border border-border bg-cover-fallback shadow-md transition-transform hover:-translate-y-0.5"
+        >
+          <div className="aspect-[3/4] w-full overflow-hidden">
+            {!failed[index] && manga.cover ? (
+              <img
+                src={manga.cover}
+                alt=""
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
+                onError={() => setFailed((items) => Object.assign([], items, { [index]: true }))}
+                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+              />
+            ) : (
+              <span className="flex h-full items-center justify-center text-text-subtle">
+                <Icon name="book-open" size={28} />
+              </span>
+            )}
+          </div>
         </Link>
       ))}
     </div>
@@ -40,7 +65,12 @@ function PopularList({ mangas }) {
             </span>
             <span className="min-w-0 flex-1">
               <span className="line-clamp-2 font-medium text-text group-hover:text-accent-text">{manga.title}</span>
-              <span className="mt-1 block truncate text-sm text-text-muted">{[manga.latestChapter, manga.type].filter(Boolean).join(', ')}</span>
+              <ComicMeta
+                chapter={manga.latestChapter}
+                type={manga.type}
+                updatedAt={manga.updatedAt}
+                className="mt-1 text-sm"
+              />
             </span>
             <Icon name="chevron-right" size={18} className="shrink-0 text-text-subtle" />
           </Link>
@@ -51,10 +81,14 @@ function PopularList({ mangas }) {
 }
 
 export default function Beranda() {
+  const navigate = useNavigate();
   const [latest, setLatest] = useState([]);
   const [popular, setPopular] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [query, setQuery] = useState('');
+  const [hint, setHint] = useState('');
+  const inputRef = useRef(null);
 
   usePageMeta('WebKomik | Baca Komik Bahasa Indonesia', 'Baca manga, manhwa, dan manhua bahasa Indonesia secara gratis.');
 
@@ -62,7 +96,7 @@ export default function Beranda() {
     let active = true;
     (async () => {
       try {
-        const [latestResult, popularResult] = await Promise.all([getLatest(11, 0), getPopular(6, 0)]);
+        const [latestResult, popularResult] = await Promise.all([getLatest(15, 0), getPopular(6, 0)]);
         if (!active) return;
         setLatest(latestResult.results);
         setPopular(popularResult.results);
@@ -74,6 +108,18 @@ export default function Beranda() {
     })();
     return () => { active = false; };
   }, []);
+
+  const handleSearchSubmit = (event) => {
+    event.preventDefault();
+    const value = query.trim();
+    if (!value) {
+      setHint('Ketik judul komik dulu, ya.');
+      inputRef.current?.focus();
+      return;
+    }
+    setHint('');
+    navigate(`/cari?q=${encodeURIComponent(value)}`);
+  };
 
   if (loading) return <Loading label="Memuat komik terbaru..." />;
   if (error) {
@@ -87,32 +133,53 @@ export default function Beranda() {
   }
 
   const latestCovers = latest.slice(0, 3);
-  const latestList = latest.length > 3 ? latest.slice(3, 11) : latest.slice(0, 8);
+  const latestList = latest.length > 3 ? latest.slice(3, 15) : latest.slice(0, 12);
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
-      <section aria-labelledby="hero-title" className="relative overflow-hidden rounded-2xl border border-border bg-surface px-6 py-10 sm:px-10 lg:min-h-[760px] lg:px-14">
-        <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
+      <section aria-labelledby="hero-title" className="overflow-hidden rounded-2xl border border-border bg-surface px-5 py-8 sm:px-8 sm:py-10 lg:px-12 lg:py-12">
+        <div className="grid items-center gap-8 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
           <div>
-            <h1 id="hero-title" className="max-w-xl text-balance text-4xl font-bold tracking-tight text-text sm:text-5xl">Baca Komik Bahasa Indonesia Gratis</h1>
-            <p className="mt-5 max-w-lg text-lg leading-relaxed text-text-muted">Ribuan manga, manhwa, dan manhua berbahasa Indonesia.</p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/cari" className="btn-primary">Cari komik <Icon name="search" size={18} /></Link>
-              <Link to="/kategori" className="btn-ghost">Jelajahi kategori</Link>
-            </div>
+            <h1 id="hero-title" className="max-w-xl text-balance text-3xl font-bold tracking-tight text-text sm:text-4xl lg:text-5xl">Baca Komik Bahasa Indonesia Gratis</h1>
+            <p className="mt-4 max-w-lg text-base leading-relaxed text-text-muted sm:text-lg">Ribuan manga, manhwa, dan manhua berbahasa Indonesia.</p>
+            <form role="search" onSubmit={handleSearchSubmit} className="mt-6 flex max-w-lg gap-2">
+              <label className="sr-only" htmlFor="hero-search">Cari judul komik</label>
+              <input
+                ref={inputRef}
+                id="hero-search"
+                type="search"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  if (hint) setHint('');
+                }}
+                placeholder="Cari judul komik…"
+                className="input-field min-h-11 min-w-0 flex-1"
+              />
+              <button type="submit" className="btn-primary shrink-0">
+                <Icon name="search" size={18} />
+                Cari
+              </button>
+            </form>
+            {hint && (
+              <p role="status" className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">
+                {hint}
+              </p>
+            )}
+            <Link to="/kategori" className="btn-ghost mt-4 inline-flex">Jelajahi kategori</Link>
           </div>
-          <div className="hidden lg:block"><HeroCovers covers={latestCovers} /></div>
+          <HeroCovers covers={latestCovers} />
         </div>
       </section>
 
       <div className="mt-10 lg:mt-14"><LanjutkanBaca /></div>
 
-      <section className="mt-28" aria-labelledby="latest-heading">
+      <section className="mt-20 lg:mt-24" aria-labelledby="latest-heading">
         <div className="mb-6 flex items-center justify-between gap-4">
           <h2 id="latest-heading" className="text-3xl font-bold tracking-tight text-text md:text-[2.5rem] md:leading-tight">Terbaru</h2>
           <Link to="/kategori" className="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-sm font-medium text-text-muted hover:bg-surface-muted hover:text-text">Lihat semua <Icon name="chevron-right" size={18} /></Link>
         </div>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:gap-5 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
           {latestList.map((manga, index) => <MangaCard key={manga.id} manga={manga} priority={index < 6} />)}
         </div>
       </section>

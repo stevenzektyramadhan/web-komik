@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Icon from '../components/Icon';
+import ComicMeta from './ComicMeta';
 
 export default function MangaCard({ manga, priority = false }) {
   const location = useLocation();
   const from = `${location.pathname}${location.search}`;
   const [imageFailed, setImageFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
 
-  useEffect(() => setImageFailed(false), [manga.cover, manga.id]);
+  useEffect(() => {
+    setImageFailed(false);
+    setImageLoaded(false);
+  }, [manga.cover, manga.id]);
 
   return (
     <Link
@@ -15,7 +20,7 @@ export default function MangaCard({ manga, priority = false }) {
       state={{ from }}
       className="group card-hover block overflow-hidden rounded-xl border border-border bg-surface focus-visible:outline-none active:opacity-90"
     >
-      <div className="relative aspect-[3/4] overflow-hidden bg-cover-fallback">
+      <div className={`relative aspect-[3/4] overflow-hidden bg-cover-fallback ${manga.cover && !imageFailed && !imageLoaded ? 'animate-pulse' : ''}`}>
         {manga.cover && !imageFailed ? (
           <img
             src={manga.cover}
@@ -23,6 +28,7 @@ export default function MangaCard({ manga, priority = false }) {
             loading={priority ? 'eager' : 'lazy'}
             fetchPriority={priority ? 'high' : 'auto'}
             decoding="async"
+            onLoad={() => setImageLoaded(true)}
             onError={() => setImageFailed(true)}
             className="h-full w-full object-cover"
           />
@@ -42,6 +48,12 @@ export default function MangaCard({ manga, priority = false }) {
         <p className="line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-snug text-text transition-colors group-hover:text-accent-text">
           {manga.title}
         </p>
+        <ComicMeta
+          chapter={manga.latestChapter}
+          type={manga.type}
+          updatedAt={manga.updatedAt}
+          className="mt-1"
+        />
       </div>
     </Link>
   );
