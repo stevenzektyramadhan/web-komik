@@ -29,3 +29,21 @@ export function progressPersen(r) {
   }
   return null;
 }
+
+// Memisahkan nomor chapter dari penanda tamat (mis. "111.End" -> { label: "Ch. 111", isEnd: true }).
+export function parseChapterLabel(chapter) {
+  if (chapter === null || chapter === undefined || chapter === '') {
+    return { label: '', isEnd: false };
+  }
+  let cleaned = String(chapter).trim().replace(/^ch\.?\s*/i, '');
+  let isEnd = false;
+  if (/(?:[.\s_-]+|\b)(?:end|tamat|final)$/i.test(cleaned)) {
+    isEnd = true;
+    cleaned = cleaned.replace(/(?:[.\s_-]+|\b)(?:end|tamat|final)$/i, '').trim();
+  }
+  cleaned = cleaned.replace(/[.\s_-]+$/, '').replace(/^0+(\d)/, '$1');
+  return {
+    label: cleaned ? `Ch. ${cleaned}` : '',
+    isEnd,
+  };
+}

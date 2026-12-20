@@ -1,10 +1,4 @@
-function formatChapter(chapter) {
-  if (chapter === null || chapter === undefined || chapter === '') return '';
-  const cleaned = String(chapter).trim().replace(/^ch\.?\s*/i, '');
-  if (!cleaned) return '';
-  const normalized = cleaned.replace(/^0+(\d)/, '$1');
-  return `Ch. ${normalized}`;
-}
+import { parseChapterLabel } from '../lib/format';
 
 function formatType(type) {
   if (!type) return '';
@@ -40,8 +34,10 @@ function formatRelativeTime(updatedAt) {
 }
 
 export default function ComicMeta({ chapter, type, updatedAt, className = '' }) {
+  const { label: chapterLabel, isEnd } = parseChapterLabel(chapter);
   const parts = [
-    formatChapter(chapter),
+    chapterLabel,
+    isEnd ? 'Tamat' : '',
     formatType(type),
     formatRelativeTime(updatedAt),
   ].filter(Boolean);

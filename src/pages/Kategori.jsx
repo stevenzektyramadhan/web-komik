@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { getByFormat, getGenres } from '../api/softkomik';
 import Icon from '../components/Icon';
 import MangaCard from '../components/MangaCard';
-import Loading from '../components/Loading';
+import { ComicGridSkeleton } from '../components/Skeletons';
 import Pagination from '../components/Pagination';
 import { usePageMeta } from '../hooks/usePageMeta';
 
@@ -91,13 +91,16 @@ export default function Kategori() {
           <label className="sr-only" htmlFor="genre-select">Pilih genre</label>
           <select id="genre-select" value={genre} onChange={(event) => changeGenre(event.target.value)} className="input-field min-h-11 max-w-xs">
             <option value="">Semua Genre</option>
+            {genre && !genres.some((item) => item.id === genre) && (
+              <option value={genre}>{genre}</option>
+            )}
             {genres.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </div>
       </header>
 
       <section className="mt-28" aria-label="Daftar komik">
-        {loading ? <Loading label={`Memuat komik ${format}…`} /> : error ? (
+        {loading ? <ComicGridSkeleton count={12} label={`Memuat komik ${format}…`} /> : error ? (
           <div className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center">
             <Icon name="alert-circle" size={32} className="text-text-muted" />
             <p className="mt-4 text-text">Katalog tidak dapat dimuat. Coba lagi.</p>

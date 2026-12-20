@@ -1,12 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { getManga, getChapters, getPopular } from '../api/softkomik';
 import Icon from '../components/Icon';
-import Loading from '../components/Loading';
+import { DetailSkeleton } from '../components/Skeletons';
 import MangaCard from '../components/MangaCard';
 import { getFriendlyError } from '../lib/errors';
+import { parseChapterLabel } from '../lib/format';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePageMeta } from '../hooks/usePageMeta';
+
+function getChapterNumber(chapter) {
+  const raw = String(chapter?.chapter || chapter?.id || '')
+    .trim()
+    .replace(/^ch\.?\s*/i, '')
+    .replace(/^0+(?=\d)/, '');
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) ? value : Number.NaN;
+}
 
 function formatTanggal(iso) {
   if (!iso) return '';
@@ -33,13 +43,40 @@ export default function Detail() {
   const [retryKey, setRetryKey] = useState(0);
   const [coverFailed, setCoverFailed] = useState(false);
   const [popular, setPopular] = useState([]);
+  const [chapterQuery, setChapterQuery] = useState('');
+  const [chapterDesc, setChapterDesc] = useState(true);
   const [favorit, setFavorit] = useLocalStorage('webkomik_favorit', []);
   const [riwayat] = useLocalStorage('webkomik_riwayat', []);
   const isFavorit = favorit.some((f) => f.id === id);
   const historyEntry = riwayat.find((item) => item.id === id) || null;
+  const historyChapterNum =
+    typeof historyEntry?.chapterNumber === 'number'
+      ? historyEntry.chapterNumber
+      : getChapterNumber({ chapter: historyEntry?.chapter, id: historyEntry?.chapterId });
   const firstChapter = chapters[0] || null;
   const latestChapter = chapters[chapters.length - 1] || null;
   const backTo = location.state?.from;
+
+  const visibleChapters = useMemo(() => {
+    const q = chapterQuery.trim().toLowerCase();
+    const filtered = q
+      ? chapters.filter(
+          (chapter) =>
+            String(chapter.chapter || '').toLowerCase().includes(q) ||
+            String(chapter.title || '').toLowerCase().includes(q)
+        )
+      : chapters;
+    return [...filtered].sort((a, b) => {
+      const aNum = getChapterNumber(a);
+      const bNum = getChapterNumber(b);
+      if (Number.isFinite(aNum) && Number.isFinite(bNum)) {
+        return chapterDesc ? bNum - aNum : aNum - bNum;
+      }
+      return chapterDesc
+        ? String(b.id).localeCompare(String(a.id))
+        : String(a.id).localeCompare(String(b.id));
+    });
+  }, [chapters, chapterQuery, chapterDesc]);
 
   const goBack = () => {
     if (backTo) navigate(backTo);
@@ -54,6 +91,7 @@ export default function Detail() {
     setManga(null);
     setChapters([]);
     setCoverFailed(false);
+    setChapterQuery('');
     (async () => {
       try {
         const [data, list] = await Promise.all([getManga(id), getChapters(id)]);
@@ -97,7 +135,7 @@ export default function Detail() {
     manga?.description ? manga.description.replace(/\s+/g, ' ').slice(0, 160) : 'Detail komik, sinopsis, dan daftar chapter bahasa Indonesia di WebKomik.'
   );
 
-  if (loading) return <div role="status" aria-live="polite"><Loading label="Memuat detail komik..." /></div>;
+  if (loading) return <DetailSkeleton />;
   if (error || !manga) {
     const friendly = getFriendlyError(error || { status: 404, code: 'NOT_FOUND' }, 'Detail komik gagal dimuat', 'Komik tidak ditemukan');
     return (
@@ -145,7 +183,27 @@ export default function Detail() {
             {(manga.type || manga.originalLanguage) && <span className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm capitalize text-text-muted">{manga.type || manga.originalLanguage}</span>}
             {manga.authors?.map((author) => <span key={author} className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-text-muted"><Icon name="pen-line" size={16} />{author}</span>)}
           </div>
-          {manga.genres?.length > 0 && <div className="mt-4 flex flex-wrap gap-2">{manga.genres.map((genre) => <span key={genre} className="inline-flex min-h-[44px] items-center rounded-full border border-border bg-surface px-3 py-1.5 text-sm text-text-muted transition-colors hover:border-accent hover:text-accent-text">{genre}</span>)}</div>}
+          {manga.genres?.length > 0 && (() => {
+            const rawType = String(manga.type || '').toLowerCase();
+            const validFormat = ['manga', 'manhwa', 'manhua'].includes(rawType) ? rawType : '';
+            return (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {manga.genres.map((genre) => (
+                  <Link
+                    key={genre}
+                    to={
+                      validFormat
+                        ? `/kategori?format=${encodeURIComponent(validFormat)}&genre=${encodeURIComponent(genre)}`
+                        : `/kategori?genre=${encodeURIComponent(genre)}`
+                    }
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-control-border bg-surface px-3.5 py-1.5 text-sm text-text-muted transition-colors hover:border-accent hover:text-accent-text"
+                  >
+                    {genre}
+                  </Link>
+                ))}
+              </div>
+            );
+          })()}
           <div className="mt-5 flex flex-wrap gap-3">
             {(historyEntry?.chapterId || firstChapter) && (
               <Link
@@ -172,21 +230,90 @@ export default function Detail() {
         </div>
       </section>
 
-      <section className="mt-28">
-        <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
-          <h2 className="text-2xl font-bold text-text md:text-[2.5rem] md:leading-tight">Daftar Chapter</h2>
-          <span className="text-sm text-text-muted">{chapters.length} chapter</span>
+      <section className="mt-20 lg:mt-24">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold text-text md:text-[2.5rem] md:leading-tight">Daftar Chapter</h2>
+            <p className="mt-1 text-sm text-text-muted">
+              {chapterQuery.trim()
+                ? `${visibleChapters.length} dari ${chapters.length} chapter`
+                : `${chapters.length} chapter`}
+            </p>
+          </div>
+          {chapters.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="sr-only" htmlFor="chapter-search">Cari chapter</label>
+              <input
+                id="chapter-search"
+                type="search"
+                inputMode="decimal"
+                value={chapterQuery}
+                onChange={(event) => setChapterQuery(event.target.value)}
+                placeholder="Cari chapter…"
+                className="input-field min-h-11 w-40 sm:w-48"
+              />
+              <button
+                type="button"
+                aria-pressed={chapterDesc}
+                onClick={() => setChapterDesc((value) => !value)}
+                className="btn-ghost min-h-11 text-sm"
+              >
+                {chapterDesc ? 'Terbaru dulu' : 'Terlama dulu'}
+              </button>
+            </div>
+          )}
         </div>
         {chapters.length === 0 ? (
           <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-border bg-surface px-4 text-center text-text-muted"><Icon name="book-open" size={28} /><p className="mt-3">Belum ada chapter bahasa Indonesia untuk komik ini.</p></div>
+        ) : visibleChapters.length === 0 ? (
+          <p className="rounded-xl border border-border bg-surface py-8 text-center text-text-muted">
+            Chapter &quot;{chapterQuery.trim()}&quot; tidak ditemukan.
+          </p>
         ) : (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {[...chapters].reverse().map((chapter) => (
-              <Link key={chapter.id} to={`/komik/${id}/baca/${chapter.id}`} className="flex min-h-[52px] items-center justify-between gap-4 rounded-lg border border-border bg-surface px-4 py-3 text-sm transition-colors hover:bg-surface-muted focus-visible:bg-surface-muted">
-                <div className="flex min-w-0 items-center gap-3"><span className="shrink-0 font-bold text-accent-text">Ch. {chapter.chapter || '?'}</span>{chapter.title && <span className="truncate text-text">{chapter.title}</span>}</div>
-                <div className="hidden shrink-0 items-center gap-3 text-xs text-text-subtle sm:flex"><span>{chapter.group}</span><span>{formatTanggal(chapter.publishAt)}</span></div>
-              </Link>
-            ))}
+            {visibleChapters.map((chapter) => {
+              const { label: chLabel, isEnd } = parseChapterLabel(chapter.chapter || chapter.id);
+              const isLastRead = historyEntry?.chapterId === chapter.id;
+              const chNum = getChapterNumber(chapter);
+              const isRead =
+                !isLastRead &&
+                Number.isFinite(historyChapterNum) &&
+                Number.isFinite(chNum) &&
+                chNum < historyChapterNum;
+              return (
+                <Link
+                  key={chapter.id}
+                  to={`/komik/${id}/baca/${chapter.id}`}
+                  className={`flex min-h-[52px] items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm transition-colors hover:bg-surface-muted focus-visible:bg-surface-muted ${
+                    isLastRead
+                      ? 'border-accent/60 bg-accent/5'
+                      : 'border-border bg-surface'
+                  } ${isRead ? 'text-text-subtle' : ''}`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={`shrink-0 font-bold ${isRead ? 'text-text-subtle' : 'text-accent-text'}`}>
+                      {chLabel || 'Ch. ?'}
+                    </span>
+                    {isEnd && (
+                      <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 text-xs font-medium text-text-muted">
+                        Tamat
+                      </span>
+                    )}
+                    {isLastRead && (
+                      <span className="shrink-0 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent-text">
+                        Terakhir dibaca
+                      </span>
+                    )}
+                    {chapter.title && <span className={`truncate ${isRead ? 'text-text-subtle' : 'text-text'}`}>{chapter.title}</span>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 text-xs text-text-subtle">
+                    {isRead && <span aria-label="Sudah dibaca">✓</span>}
+                    <span className="hidden sm:inline">{chapter.group}</span>
+                    <span className="hidden sm:inline">{formatTanggal(chapter.publishAt)}</span>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         )}
       </section>

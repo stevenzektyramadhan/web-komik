@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPosisi, progressPersen } from '../lib/format';
+import { formatPosisi, parseChapterLabel, progressPersen } from '../lib/format';
 
 describe('formatPosisi', () => {
   it('memformat posisi mode halaman', () => {
@@ -39,5 +39,24 @@ describe('progressPersen', () => {
   it('mengembalikan null jika posisi tidak tersedia', () => {
     expect(progressPersen({})).toBeNull();
     expect(progressPersen(null)).toBeNull();
+  });
+});
+
+describe('parseChapterLabel', () => {
+  it('memisahkan penanda End/Tamat dari nomor chapter', () => {
+    expect(parseChapterLabel('111.End')).toEqual({ label: 'Ch. 111', isEnd: true });
+    expect(parseChapterLabel('050-END')).toEqual({ label: 'Ch. 50', isEnd: true });
+    expect(parseChapterLabel('050 Tamat')).toEqual({ label: 'Ch. 50', isEnd: true });
+  });
+
+  it('menghapus angka nol di depan dan prefix Ch.', () => {
+    expect(parseChapterLabel('025')).toEqual({ label: 'Ch. 25', isEnd: false });
+    expect(parseChapterLabel('179.6')).toEqual({ label: 'Ch. 179.6', isEnd: false });
+    expect(parseChapterLabel('Ch. 007')).toEqual({ label: 'Ch. 7', isEnd: false });
+  });
+
+  it('mengembalikan kosong jika input tidak valid', () => {
+    expect(parseChapterLabel('')).toEqual({ label: '', isEnd: false });
+    expect(parseChapterLabel(null)).toEqual({ label: '', isEnd: false });
   });
 });

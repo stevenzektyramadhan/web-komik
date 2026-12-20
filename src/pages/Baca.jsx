@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { getManga, getChapters, getChapterImages } from '../api/softkomik';
 import Icon from '../components/Icon';
-import Loading from '../components/Loading';
+import { ReaderSkeleton } from '../components/Skeletons';
 import { getFriendlyError } from '../lib/errors';
+import { parseChapterLabel } from '../lib/format';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { usePageMeta } from '../hooks/usePageMeta';
 
@@ -11,15 +12,45 @@ const READER_MODE_KEY = 'webkomik_reader_mode';
 
 function getSavedMode() {
   try {
-    const m = window.localStorage.getItem(READER_MODE_KEY);
-    return m === 'page' ? 'page' : 'scroll';
+    const saved = window.localStorage.getItem(READER_MODE_KEY);
+    if (saved === 'halaman' || saved === 'page') return 'halaman';
+    return 'gulir';
   } catch {
-    return 'scroll';
+    return 'gulir';
   }
 }
 
-export default function Baca() {
-  const { id, chapterId } = useParams();
+function getNumericChapter(value, fallbackId) {
+  const raw = String(value || fallbackId || '')
+    .trim()
+    .replace(/^ch\.?\s*/i, '')
+    .replace(/^0+(?=\d)/, '');
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function useHideOnScrollDown() {
+  const [hidden, setHidden] = useState(false);
+  const lastYRef = useRef(0);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY || 0;
+      if (y <= 80 || y < lastYRef.current - 6) {
+        setHidden(false);
+      } else if (y > 80 && y > lastYRef.current + 6) {
+        setHidden(true);
+      }
+      lastYRef.current = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  return hidden;
+}
+
+function BacaReader({ id, chapterId }) {
   const navigate = useNavigate();
   const [manga, setManga] = useState(null);
   const [chapters, setChapters] = useState([]);
@@ -30,24 +61,35 @@ export default function Baca() {
   const [retryKey, setRetryKey] = useState(0);
   const [failedImages, setFailedImages] = useState(new Set());
   const [loadedImages, setLoadedImages] = useState(new Set());
-  const [mode, setMode] = useState(getSavedMode); // 'scroll' | 'page'
-  const [pageIdx, setPageIdx] = useState(0);
-  const [imgServer, setImgServer] = useState(null); // { getImageUrl }
+  const [mode, setMode] = useState(getSavedMode); // 'gulir' | 'halaman'
+  const [page, setPage] = useState(0);
+  const [imgServer, setImgServer] = useState(null);
   // eslint-disable-next-line no-unused-vars
   const [riwayat, setRiwayat] = useLocalStorage('webkomik_riwayat', []);
-  const scrollRef = useRef(0); // posisi scroll untuk menyimpan kemajuan
-  const [autoLoading, setAutoLoading] = useState(false); // auto-load chapter berikutnya
-  const autoLoadingRef = useRef(false);
-  const suppressAutoLoadRef = useRef(false); // cegah auto-load beruntun saat restore posisi
+  const [autoLoading, setAutoLoading] = useState(false);
 
-  // Simpan preferensi mode reader yang dipilih user.
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(READER_MODE_KEY, mode);
-    } catch {
-      // abaikan (storage penuh / private mode)
-    }
-  }, [mode]);
+  const furthestRef = useRef(0);
+  const pageRefs = useRef([]);
+  const ignoreObserverUntilRef = useRef(0);
+  const suppressAutoLoadRef = useRef(false);
+  const suppressTimeoutRef = useRef(null);
+  const autoLoadingRef = useRef(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  const toolbarHidden = useHideOnScrollDown();
+
+  const scheduleSuppressClear = () => {
+    suppressAutoLoadRef.current = true;
+    if (suppressTimeoutRef.current) clearTimeout(suppressTimeoutRef.current);
+    suppressTimeoutRef.current = window.setTimeout(() => {
+      suppressAutoLoadRef.current = false;
+    }, 700);
+  };
+
+  useEffect(() => () => {
+    if (suppressTimeoutRef.current) clearTimeout(suppressTimeoutRef.current);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -55,8 +97,12 @@ export default function Baca() {
     setError(null);
     setFailedImages(new Set());
     setLoadedImages(new Set());
-    setPageIdx(0);
-    scrollRef.current = 0;
+    setPage(0);
+    furthestRef.current = 0;
+    pageRefs.current = [];
+    autoLoadingRef.current = false;
+    setAutoLoading(false);
+
     (async () => {
       try {
         const [m, chs, img] = await Promise.all([
@@ -74,82 +120,72 @@ export default function Baca() {
           title: '',
         };
         setChapterInfo(info);
-        // Restore posisi baca terakhir untuk chapter yang sama.
+
+        let restoredPage = 0;
         try {
           const raw = window.localStorage.getItem('webkomik_riwayat');
           const list = raw ? JSON.parse(raw) : [];
           const saved = list.find((r) => r.id === id && r.chapterId === chapterId);
-          if (saved && img.files.length) {
-            if (typeof saved.pageIdx === 'number' && saved.totalPages) {
-              setPageIdx(Math.min(saved.pageIdx, img.files.length - 1));
+          if (saved && img.files.length > 0) {
+            if (typeof saved.pageIdx === 'number') {
+              restoredPage = Math.max(0, Math.min(saved.pageIdx, img.files.length - 1));
             } else if (typeof saved.progress === 'number' && saved.progress > 0) {
-              // Batasi ke 90% supaya tidak langsung memicu auto-load chapter
-              // berikutnya; sambil itu, tahan auto-load sementara (suppress).
-              suppressAutoLoadRef.current = true;
-              setTimeout(() => {
-                const maxScroll = Math.max(
-                  1,
-                  document.documentElement.scrollHeight - window.innerHeight
-                );
-                window.scrollTo({ top: Math.min(0.9, saved.progress / 100) * maxScroll });
-              }, 400);
+              restoredPage = Math.min(
+                img.files.length - 1,
+                Math.floor((saved.progress / 100) * img.files.length)
+              );
             }
           }
         } catch {
           // abaikan (localStorage tidak tersedia / data korup)
         }
-        // Catat riwayat baca
-        setRiwayat((prev) => [
-          { id, title: m.title, cover: m.cover, chapter: info.chapter, chapterId, at: Date.now() },
-          ...prev.filter((r) => r.id !== id),
-        ].slice(0, 50));
+
+        furthestRef.current = restoredPage;
+        setPage(restoredPage);
+
+        if (modeRef.current === 'gulir' && restoredPage > 0) {
+          ignoreObserverUntilRef.current = Date.now() + 450;
+          scheduleSuppressClear();
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              pageRefs.current[restoredPage]?.scrollIntoView({ block: 'start' });
+            });
+          });
+        }
       } catch (e) {
         if (active) setError(e);
       } finally {
         if (active) setLoading(false);
       }
     })();
+
     return () => {
       active = false;
     };
-  }, [id, chapterId, setRiwayat, retryKey]);
-
-  // Scroll ke atas saat ganti chapter
-  useEffect(() => {
-    if (mode === 'scroll') {
-      window.scrollTo({ top: 0 });
-    } else {
-      setPageIdx(0);
-    }
-  }, [chapterId, mode]);
+  }, [id, chapterId, retryKey]);
 
   const idx = chapters.findIndex((c) => c.id === chapterId);
   const prevChapter = idx > 0 ? chapters[idx - 1] : null;
   const nextChapter = idx >= 0 && idx < chapters.length - 1 ? chapters[idx + 1] : null;
 
-  // SEO: judul & deskripsi chapter yang sedang dibaca
+  const chapterLabelText = parseChapterLabel(chapterInfo?.chapter || chapterId).label || 'Ch. ?';
+
   usePageMeta(
     chapterInfo
-      ? `Ch. ${chapterInfo.chapter || '?'} | ${manga?.title || 'Membaca'} | WebKomik`
+      ? `${chapterLabelText} | ${manga?.title || 'Membaca'} | WebKomik`
       : 'Membaca | WebKomik',
     'Baca komik manga, manhwa, dan manhua bahasa Indonesia secara gratis di WebKomik.'
   );
 
-  // Simpan posisi baca ke riwayat: langsung saat ganti chapter,
-  // dan (mode scroll) di-throttle 2 detik saat scroll berhenti.
-  const saveProgress = () => {
-    if (!chapterInfo || !manga) return;
-    const total = images.length || 1;
-    let progress = 0;
-    if (mode === 'page') {
-      progress = total ? Math.min(99, Math.round(((pageIdx + 1) / total) * 100)) : 0;
-    } else {
-      const maxScroll = Math.max(
-        1,
-        document.documentElement.scrollHeight - window.innerHeight
-      );
-      progress = Math.min(99, Math.round(((scrollRef.current || 0) / maxScroll) * 100));
-    }
+  // Simpan progres riwayat secara monotonik: tidak pernah mundur saat ganti mode atau scroll ke atas.
+  useEffect(() => {
+    if (loading || !manga || !chapterInfo || images.length === 0) return;
+    furthestRef.current = Math.max(furthestRef.current, page);
+    const furthestPage = furthestRef.current;
+    const total = images.length;
+    const progress = Math.min(99, Math.round(((furthestPage + 1) / total) * 100));
+    const chapterNumber = getNumericChapter(chapterInfo.chapter, chapterId);
+
     setRiwayat((prev) => [
       {
         id,
@@ -157,55 +193,66 @@ export default function Baca() {
         cover: manga.cover,
         chapter: chapterInfo.chapter,
         chapterId,
-        source: undefined,
-        pageIdx: mode === 'page' ? pageIdx : undefined,
-        totalPages: mode === 'page' ? total : undefined,
+        chapterNumber,
+        pageIdx: furthestPage,
+        totalPages: total,
         progress,
         at: Date.now(),
       },
       ...prev.filter((r) => r.id !== id),
     ].slice(0, 50));
+  }, [loading, manga, chapterInfo, images.length, page, id, chapterId, setRiwayat]);
+
+  const switchMode = (nextMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    try {
+      window.localStorage.setItem(READER_MODE_KEY, nextMode);
+    } catch {
+      // abaikan (storage penuh / private mode)
+    }
+
+    if (nextMode === 'gulir') {
+      ignoreObserverUntilRef.current = Date.now() + 450;
+      scheduleSuppressClear();
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          pageRefs.current[page]?.scrollIntoView({ block: 'start' });
+        });
+      });
+    } else {
+      window.scrollTo(0, 0);
+    }
   };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const saveProgressRef = useRef(saveProgress);
-  saveProgressRef.current = saveProgress;
 
-  // Mode halaman: catat posisi saat berpindah page.
+  // Mode gulir: lacak halaman yang berada di tengah layar.
   useEffect(() => {
-    if (mode === 'page' && images.length > 0) saveProgress();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageIdx, mode, images.length]);
+    if (mode !== 'gulir' || loading || images.length === 0) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (Date.now() < ignoreObserverUntilRef.current) return;
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const nextIndex = Number(entry.target.dataset.index);
+            if (Number.isInteger(nextIndex) && nextIndex >= 0 && nextIndex < images.length) {
+              setPage(nextIndex);
+            }
+          }
+        }
+      },
+      { rootMargin: '-45% 0px -45% 0px' }
+    );
+    pageRefs.current.forEach((el) => {
+      if (el) observer.observe(el);
+    });
+    return () => observer.disconnect();
+  }, [mode, loading, images.length]);
 
-  // Mode scroll: simpan saat scroll berhenti (throttle 2 detik).
-  useEffect(() => {
-    if (mode !== 'scroll') return undefined;
-    let timer = null;
-    const onScroll = () => {
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        scrollRef.current = window.scrollY || 0;
-        saveProgressRef.current();
-      }, 2000);
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-      if (timer) clearTimeout(timer);
-    };
-  }, [mode]);
-
-  // Auto-load chapter berikutnya (mode scroll): saat user mendekati bagian
-  // bawah (≥90% tinggi halaman) dan ada chapter berikutnya, otomatis pindah
-  // ke chapter itu tanpa klik. Dipasang di window scroll supaya berfungsi
-  // juga saat tinggi dokumen berubah setelah gambar selesai dimuat.
-  // nextChapter disimpan di ref supaya listener scroll tetap terpasang
-  // (tidak di-mount ulang) dan tidak memicu beruntun saat chapter berganti.
-  // suppressAutoLoadRef menahan trigger saat posisi dipulihkan dari riwayat.
+  // Auto-load chapter berikutnya (mode gulir).
   const autoLoadRef = useRef(null);
   autoLoadRef.current = nextChapter;
   useEffect(() => {
-    if (mode !== 'scroll') return undefined;
+    if (mode !== 'gulir' || loading || images.length === 0) return undefined;
     const checkAutoLoad = () => {
       const nc = autoLoadRef.current;
       if (suppressAutoLoadRef.current || !nc || autoLoadingRef.current) return;
@@ -222,30 +269,21 @@ export default function Baca() {
     };
     window.addEventListener('scroll', checkAutoLoad, { passive: true });
     return () => window.removeEventListener('scroll', checkAutoLoad);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, id, navigate]);
+  }, [mode, loading, images.length, id, navigate]);
 
-  // Reset flag auto-load & suppress saat chapter berganti.
-  useEffect(() => {
-    autoLoadingRef.current = false;
-    suppressAutoLoadRef.current = false;
-    setAutoLoading(false);
-  }, [chapterId]);
-
-  // Tidak aktif saat fokus di input/textarea/select.
+  // Navigasi keyboard (ArrowLeft/ArrowRight/Home/End).
   useEffect(() => {
     const goPrev = () => {
-      if (mode === 'page') {
-        if (pageIdx > 0) setPageIdx((p) => Math.max(0, p - 1));
+      if (mode === 'halaman') {
+        if (page > 0) setPage((p) => Math.max(0, p - 1));
         else if (prevChapter) navigate(`/komik/${id}/baca/${prevChapter.id}`);
       } else if (prevChapter) {
         navigate(`/komik/${id}/baca/${prevChapter.id}`);
       }
     };
     const goNext = () => {
-      if (mode === 'page') {
-        if (pageIdx < images.length - 1)
-          setPageIdx((p) => Math.min(images.length - 1, p + 1));
+      if (mode === 'halaman') {
+        if (page < images.length - 1) setPage((p) => Math.min(images.length - 1, p + 1));
         else if (nextChapter) navigate(`/komik/${id}/baca/${nextChapter.id}`);
       } else if (nextChapter) {
         navigate(`/komik/${id}/baca/${nextChapter.id}`);
@@ -253,10 +291,7 @@ export default function Baca() {
     };
     const onKey = (e) => {
       const t = e.target;
-      if (
-        t &&
-        (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')
-      ) {
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) {
         return;
       }
       if (e.key === 'ArrowLeft') {
@@ -267,49 +302,128 @@ export default function Baca() {
         goNext();
       } else if (e.key === 'Home') {
         e.preventDefault();
-        if (mode === 'page') setPageIdx(0);
+        if (mode === 'halaman') setPage(0);
         else window.scrollTo({ top: 0 });
       } else if (e.key === 'End') {
         e.preventDefault();
-        if (mode === 'page') setPageIdx(images.length - 1);
+        if (mode === 'halaman') setPage(Math.max(0, images.length - 1));
         else window.scrollTo({ top: document.documentElement.scrollHeight });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, pageIdx, prevChapter, nextChapter, id, images.length]);
+  }, [mode, page, prevChapter, nextChapter, id, images.length, navigate]);
 
-  if (loading) return <div role="status" aria-live="polite"><Loading label="Memuat chapter..." /></div>;
+  if (loading) return <ReaderSkeleton />;
   if (error || images.length === 0) {
-    const friendly = error ? getFriendlyError(error, 'Chapter gagal dimuat') : { title: 'Chapter belum tersedia', message: 'Chapter ini belum tersedia atau memerlukan login di SoftKomik.' };
-    return <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8"><section className="flex min-h-[360px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-12"><Icon name={error ? 'alert-circle' : 'book-open'} size={32} className="text-accent-text" /><h1 className="mt-4 text-2xl font-bold text-text">{friendly.title}</h1><p className="mt-2 max-w-lg text-text-muted">{friendly.message}</p><div className="mt-6 flex flex-wrap justify-center gap-3"><button type="button" onClick={() => setRetryKey((key) => key + 1)} className="btn-primary"><Icon name="refresh" />Coba lagi</button><Link to={`/komik/${id}`} className="btn-ghost"><Icon name="arrow-left" />Kembali ke detail</Link></div></section></div>;
+    const friendly = error
+      ? getFriendlyError(error, 'Chapter gagal dimuat')
+      : {
+          title: 'Chapter belum tersedia',
+          message: 'Chapter ini belum tersedia atau memerlukan login di SoftKomik.',
+        };
+    return (
+      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+        <section className="flex min-h-[360px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-12">
+          <Icon name={error ? 'alert-circle' : 'book-open'} size={32} className="text-accent-text" />
+          <h1 className="mt-4 text-2xl font-bold text-text">{friendly.title}</h1>
+          <p className="mt-2 max-w-lg text-text-muted">{friendly.message}</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="btn-primary">
+              <Icon name="refresh" />Coba lagi
+            </button>
+            <Link to={`/komik/${id}`} className="btn-ghost">
+              <Icon name="arrow-left" />Kembali ke detail
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
   }
 
-  const chapterLabel = `Ch. ${chapterInfo?.chapter || '?'}`;
-  const imageFallback = <div className="flex min-h-[280px] w-full max-w-3xl flex-col items-center justify-center gap-3 bg-surface-muted text-text-muted"><Icon name="image" size={32} /><span>Gambar halaman ini gagal dimuat</span></div>;
+  const imageFallback = (
+    <div className="flex min-h-[280px] w-full max-w-3xl flex-col items-center justify-center gap-3 bg-surface-muted text-text-muted">
+      <Icon name="image" size={32} />
+      <span>Gambar halaman ini gagal dimuat</span>
+    </div>
+  );
+
   return (
     <div className="mx-auto w-full max-w-5xl px-0 py-0">
-      <div className="sticky top-16 z-40 border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm sm:px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-2"><Link to={`/komik/${id}`} className="icon-button shrink-0" aria-label="Kembali ke detail komik"><Icon name="arrow-left" /></Link><span className="truncate font-medium text-text">{manga?.title}</span><span className="hidden shrink-0 text-accent-text sm:inline">{chapterLabel}</span>{chapterInfo?.title && <span className="hidden max-w-48 truncate text-text-muted md:inline">{chapterInfo.title}</span>}</div>
+      <header
+        className={`sticky top-0 z-40 border-b border-border bg-surface transition-transform duration-300 ${
+          toolbarHidden ? '-translate-y-full' : 'translate-y-0'
+        }`}
+      >
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Link to={`/komik/${id}`} className="icon-button shrink-0" aria-label="Kembali ke detail komik">
+              <Icon name="arrow-left" />
+            </Link>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-medium text-text">{manga?.title}</p>
+              <p className="truncate text-xs text-text-muted">
+                {chapterLabelText} · {page + 1}/{images.length}
+              </p>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {prevChapter && <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="icon-button hidden sm:inline-flex" aria-label="Chapter sebelumnya" title={`Chapter sebelumnya, Ch. ${prevChapter.chapter || '?'}`}><Icon name="chevron-left" /></Link>}
-            {nextChapter && <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="icon-button hidden sm:inline-flex" aria-label="Chapter berikutnya" title={`Chapter berikutnya, Ch. ${nextChapter.chapter || '?'}`}><Icon name="chevron-right" /></Link>}
-            <select aria-label="Pilih chapter" value={chapterId} onChange={(event) => navigate(`/komik/${id}/baca/${event.target.value}`)} className="input-field !w-auto max-w-[140px] !px-2 text-xs sm:max-w-[220px]">{chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{`Ch. ${chapter.chapter || '?'}${chapter.title ? `, ${chapter.title}` : ''}`}</option>)}</select>
-            <button type="button" onClick={() => setMode('scroll')} aria-pressed={mode === 'scroll'} className={mode === 'scroll' ? 'btn-primary px-3 text-xs sm:text-sm' : 'btn-ghost px-3 text-xs sm:text-sm'}><Icon name="scroll-text" />Scroll</button>
-            <button type="button" onClick={() => setMode('page')} aria-pressed={mode === 'page'} className={mode === 'page' ? 'btn-primary px-3 text-xs sm:text-sm' : 'btn-ghost px-3 text-xs sm:text-sm'}><Icon name="image" />Halaman</button>
+            {prevChapter && (
+              <Link
+                to={`/komik/${id}/baca/${prevChapter.id}`}
+                className="icon-button hidden sm:inline-flex"
+                aria-label="Chapter sebelumnya"
+                title={`Chapter sebelumnya, ${parseChapterLabel(prevChapter.chapter || prevChapter.id).label || 'Ch. ?'}`}
+              >
+                <Icon name="chevron-left" />
+              </Link>
+            )}
+            {nextChapter && (
+              <Link
+                to={`/komik/${id}/baca/${nextChapter.id}`}
+                className="icon-button hidden sm:inline-flex"
+                aria-label="Chapter berikutnya"
+                title={`Chapter berikutnya, ${parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. ?'}`}
+              >
+                <Icon name="chevron-right" />
+              </Link>
+            )}
+            <select
+              aria-label="Pilih chapter"
+              value={chapterId}
+              onChange={(event) => navigate(`/komik/${id}/baca/${event.target.value}`)}
+              className="input-field !w-auto max-w-[130px] !px-2 text-xs sm:max-w-[200px]"
+            >
+              {chapters.map((chapter) => {
+                const { label, isEnd } = parseChapterLabel(chapter.chapter || chapter.id);
+                return (
+                  <option key={chapter.id} value={chapter.id}>
+                    {`${label || 'Ch. ?'}${isEnd ? ' · Tamat' : ''}${chapter.title ? `, ${chapter.title}` : ''}`}
+                  </option>
+                );
+              })}
+            </select>
+            <button
+              type="button"
+              onClick={() => switchMode('gulir')}
+              aria-pressed={mode === 'gulir'}
+              className={mode === 'gulir' ? 'btn-primary px-3 text-xs sm:text-sm' : 'btn-ghost px-3 text-xs sm:text-sm'}
+            >
+              <Icon name="scroll-text" />Gulir
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('halaman')}
+              aria-pressed={mode === 'halaman'}
+              className={mode === 'halaman' ? 'btn-primary px-3 text-xs sm:text-sm' : 'btn-ghost px-3 text-xs sm:text-sm'}
+            >
+              <Icon name="image" />Halaman
+            </button>
           </div>
         </div>
-      </div>
+      </header>
 
-      <nav aria-label="Navigasi chapter" className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-4">
-        {prevChapter ? <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="btn-ghost px-3 text-xs sm:text-sm"><Icon name="chevron-left" />Chapter sebelumnya</Link> : <span />}
-        <span className="hidden text-sm text-text-muted sm:inline">Bahasa Indonesia</span>
-        {nextChapter ? <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="btn-primary px-3 text-xs sm:text-sm">Chapter berikutnya<Icon name="chevron-right" /></Link> : <span />}
-      </nav>
-
-      {mode === 'scroll' ? (
+      {mode === 'gulir' ? (
         <div className="mx-auto flex w-full max-w-3xl flex-col items-center">
           {images.map((image, index) => {
             const isLoaded = loadedImages.has(index);
@@ -317,6 +431,10 @@ export default function Baca() {
             return (
               <div
                 key={`${chapterId}-${index}`}
+                data-index={index}
+                ref={(el) => {
+                  pageRefs.current[index] = el;
+                }}
                 className={!isLoaded && !isFailed ? 'aspect-[2/3] w-full animate-pulse bg-surface-muted' : 'w-full'}
               >
                 {isFailed ? (
@@ -324,7 +442,7 @@ export default function Baca() {
                 ) : (
                   <img
                     src={imgServer.getImageUrl(image)}
-                    alt={`Halaman ${index + 1} ${manga?.title || ''} chapter ${chapterInfo?.chapter || ''}`}
+                    alt={`Halaman ${index + 1} ${manga?.title || ''} ${chapterLabelText}`}
                     loading={index < 2 ? 'eager' : 'lazy'}
                     fetchPriority={index < 2 ? 'high' : undefined}
                     decoding="async"
@@ -344,8 +462,11 @@ export default function Baca() {
                   Memuat chapter berikutnya…
                 </span>
               ) : (
-                <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="inline-flex min-h-[44px] items-center gap-2 text-accent-text hover:underline">
-                  Lanjutkan ke Ch. {nextChapter.chapter || '?'}
+                <Link
+                  to={`/komik/${id}/baca/${nextChapter.id}`}
+                  className="inline-flex min-h-[44px] items-center gap-2 text-accent-text hover:underline"
+                >
+                  Lanjutkan ke {parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. ?'}
                   <Icon name="chevron-right" />
                 </Link>
               )}
@@ -353,32 +474,74 @@ export default function Baca() {
           )}
         </div>
       ) : (
-        <div className="relative flex flex-col items-center">
-          <div className={`flex min-h-[60vh] w-full max-w-3xl items-center justify-center ${!loadedImages.has(pageIdx) && !failedImages.has(pageIdx) ? 'animate-pulse bg-surface-muted' : ''}`}>
-            {failedImages.has(pageIdx) ? (
+        <div className="relative flex flex-col items-center px-2 pt-3 sm:px-4">
+          <div
+            className={`flex min-h-[60vh] w-full max-w-3xl items-center justify-center ${
+              !loadedImages.has(page) && !failedImages.has(page) ? 'animate-pulse bg-surface-muted' : ''
+            }`}
+          >
+            {failedImages.has(page) ? (
               imageFallback
             ) : (
               <img
-                src={imgServer.getImageUrl(images[pageIdx])}
-                alt={`Halaman ${pageIdx + 1} ${manga?.title || ''} chapter ${chapterInfo?.chapter || ''}`}
+                src={imgServer.getImageUrl(images[page])}
+                alt={`Halaman ${page + 1} ${manga?.title || ''} ${chapterLabelText}`}
                 loading="eager"
                 fetchPriority="high"
                 decoding="async"
-                onLoad={() => setLoadedImages((loaded) => new Set(loaded).add(pageIdx))}
-                onError={() => setFailedImages((failed) => new Set(failed).add(pageIdx))}
+                onLoad={() => setLoadedImages((loaded) => new Set(loaded).add(page))}
+                onError={() => setFailedImages((failed) => new Set(failed).add(page))}
                 className="max-h-[80vh] w-auto max-w-full object-contain"
               />
             )}
           </div>
-          <div className="mt-4 flex items-center gap-3 pb-6">
-            <button type="button" onClick={() => setPageIdx((page) => Math.max(0, page - 1))} disabled={pageIdx === 0} aria-label="Halaman sebelumnya" className="icon-button disabled:opacity-50"><Icon name="chevron-left" /></button>
-            <span className="text-sm text-text-muted">{pageIdx + 1} / {images.length}</span>
-            <button type="button" onClick={() => setPageIdx((page) => Math.min(images.length - 1, page + 1))} disabled={pageIdx >= images.length - 1} aria-label="Halaman berikutnya" className="icon-button disabled:opacity-50"><Icon name="chevron-right" /></button>
+          <div className="mt-4 flex w-full max-w-3xl items-center justify-between gap-2 pb-6">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={page === 0}
+              className="btn-ghost min-h-[44px] px-3 text-xs sm:text-sm disabled:opacity-50"
+            >
+              ‹ Sebelumnya
+            </button>
+            <span className="text-sm text-text-muted">Halaman {page + 1}/{images.length}</span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(images.length - 1, p + 1))}
+              disabled={page >= images.length - 1}
+              className="btn-ghost min-h-[44px] px-3 text-xs sm:text-sm disabled:opacity-50"
+            >
+              Berikutnya ›
+            </button>
           </div>
         </div>
       )}
 
-      <nav aria-label="Navigasi chapter bawah" className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-6">{prevChapter ? <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="btn-ghost px-3 text-xs sm:text-sm"><Icon name="chevron-left" />Chapter sebelumnya</Link> : <span />}<Link to={`/komik/${id}`} className="hidden min-h-[44px] items-center text-sm text-text-muted hover:text-accent-text sm:inline-flex">Kembali ke daftar chapter</Link>{nextChapter ? <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="btn-primary px-3 text-xs sm:text-sm">Lanjutkan ke Ch. {nextChapter.chapter || '?'}<Icon name="chevron-right" /></Link> : <span />}</nav>
+      <nav aria-label="Navigasi chapter bawah" className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-6">
+        {prevChapter ? (
+          <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="btn-ghost px-3 text-xs sm:text-sm">
+            <Icon name="chevron-left" />Chapter sebelumnya
+          </Link>
+        ) : (
+          <span />
+        )}
+        <Link to={`/komik/${id}`} className="hidden min-h-[44px] items-center text-sm text-text-muted hover:text-accent-text sm:inline-flex">
+          Kembali ke daftar chapter
+        </Link>
+        {nextChapter ? (
+          <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="btn-primary px-3 text-xs sm:text-sm">
+            Lanjutkan ke {parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. ?'}
+            <Icon name="chevron-right" />
+          </Link>
+        ) : (
+          <span />
+        )}
+      </nav>
     </div>
   );
+}
+
+export default function Baca() {
+  const { id, chapterId } = useParams();
+  return <BacaReader key={`${id}:${chapterId}`} id={id} chapterId={chapterId} />;
 }

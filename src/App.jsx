@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import BottomNav from './components/BottomNav';
 import Loading from './components/Loading';
@@ -49,12 +49,15 @@ function Footer() {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  const isReaderRoute = /^\/komik\/[^/]+\/baca\//.test(pathname);
+
   return (
     <div className="flex min-h-screen flex-col bg-bg text-text">
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-text focus:shadow-lg">
         Lewati ke konten
       </a>
-      <Navbar />
+      {!isReaderRoute && <Navbar />}
       <main id="main-content" className="flex-1">
         <Suspense fallback={<Loading label="Memuat halaman..." />}>
           <Routes>

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { getPopular, searchManga } from '../api/softkomik';
 import Icon from '../components/Icon';
 import MangaCard from '../components/MangaCard';
-import Loading from '../components/Loading';
+import { ComicGridSkeleton } from '../components/Skeletons';
 import Pagination from '../components/Pagination';
 import { usePageMeta } from '../hooks/usePageMeta';
 
@@ -129,15 +129,21 @@ export default function Cari() {
           <Icon name="search" size={32} className="text-accent-text" />
           <h2 className="mt-4 text-2xl font-bold text-text">Mulai cari komik</h2>
           <p className="mt-2 max-w-md text-text-muted">Masukkan judul untuk menemukan komik favoritmu.</p>
-          {popularLoading && <Loading label="Memuat komik populer…" />}
         </section>
-        {!popularLoading && popularSection('Populer')}
+        {popularLoading ? (
+          <section className="mt-28">
+            <h2 className="mb-6 text-3xl font-bold tracking-tight text-text md:text-[2.5rem] md:leading-tight">Populer</h2>
+            <ComicGridSkeleton count={4} label="Memuat komik populer…" />
+          </section>
+        ) : (
+          popularSection('Populer')
+        )}
       </> : <section className="mt-12" aria-label="Hasil pencarian">
         <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-xl font-bold text-text">Hasil untuk &quot;{query}&quot;</h2>
           {!loading && !error && results.length > 0 && <p className="text-sm text-text-muted">Halaman {page} dari {totalPages}</p>}
         </div>
-        {loading ? <Loading label="Mencari komik…" /> : error ? (
+        {loading ? <ComicGridSkeleton count={12} label="Mencari komik…" /> : error ? (
           <div className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center">
             <Icon name="alert-circle" size={32} className="text-text-muted" />
             <p className="mt-4 text-text">Pencarian tidak dapat dimuat. Coba lagi.</p>

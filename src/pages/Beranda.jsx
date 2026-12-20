@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { getLatest, getPopular } from '../api/softkomik';
 import MangaCard from '../components/MangaCard';
 import ComicMeta from '../components/ComicMeta';
-import Loading from '../components/Loading';
+import { BerandaSkeleton } from '../components/Skeletons';
 import LanjutkanBaca from '../components/LanjutkanBaca';
 import Icon from '../components/Icon';
 import { usePageMeta } from '../hooks/usePageMeta';
@@ -121,7 +121,7 @@ export default function Beranda() {
     navigate(`/cari?q=${encodeURIComponent(value)}`);
   };
 
-  if (loading) return <Loading label="Memuat komik terbaru..." />;
+  if (loading) return <BerandaSkeleton />;
   if (error) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-16 text-center sm:px-6" role="alert">
