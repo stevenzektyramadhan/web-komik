@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0a0a0f" />
+    <title>404 — Halaman Tidak Ditemukan | WebKomik</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f5f5fa;
+        --surface: #ffffff;
+        --border: #d1d6e2;
+        --text: #1f2430;
+        --muted: #4b5565;
+        --accent: #be123c;
+        --accent-hover: #9f1239;
+        --on-accent: #ffffff;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0a0a0f;
+          --surface: #111118;
+          --border: #2f2f42;
+          --text: #f3f4f8;
+          --muted: #b9bfcd;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        background-color: var(--bg);
+        color: var(--text);
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      main {
+        width: 100%;
+        max-width: 32rem;
+        padding: 2.5rem 2rem;
+        border-radius: 1rem;
+        border: 1px solid var(--border);
+        background-color: var(--surface);
+        text-align: center;
+      }
+
+      .code {
+        margin: 0;
+        font-size: 3.5rem;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.04em;
+        color: var(--accent);
+      }
+
+      h1 {
+        margin: 1rem 0 0;
+        font-size: 1.5rem;
+        font-weight: 700;
+      }
+
+      p {
+        margin: 0.75rem 0 0;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+
+      .actions {
+        margin-top: 1.75rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        justify-content: center;
+      }
+
+      a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 1.25rem;
+        border-radius: 0.5rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+        text-decoration: none;
+        transition: background-color 0.2s ease, opacity 0.2s ease;
+      }
+
+      .btn-primary {
+        background-color: var(--accent);
+        color: var(--on-accent);
+      }
+
+      .btn-primary:hover {
+        background-color: var(--accent-hover);
+      }
+
+      .btn-ghost {
+        border: 1px solid var(--border);
+        background-color: var(--surface);
+        color: var(--text);
+      }
+
+      .btn-ghost:hover {
+        opacity: 0.85;
+      }
+
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="code">404</p>
+      <h1>Halaman tidak ditemukan</h1>
+      <p>Maaf, alamat yang kamu buka tidak tersedia atau sudah dipindahkan.</p>
+      <div class="actions">
+        <a href="/" class="btn-primary">Kembali ke Beranda</a>
+        <a href="/cari" class="btn-ghost">Cari Komik</a>
+      </div>
+    </main>
+  </body>
+</html>

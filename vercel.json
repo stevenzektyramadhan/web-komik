@@ -1,10 +1,32 @@
 {
+  "trailingSlash": false,
   "functions": {
     "api/index.js": {
       "maxDuration": 60
     }
   },
   "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cover.softdevices.my.id https://*.softdevices.my.id https://*.komik.im https://softkomik.app https://uploads.mangadex.org; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
     {
       "source": "/sw.js",
       "headers": [
@@ -24,9 +46,18 @@
       ]
     }
   ],
+  "redirects": [
+    { "source": "/security.txt", "destination": "/.well-known/security.txt", "permanent": true },
+    { "source": "/komiku", "destination": "/", "permanent": true },
+    { "source": "/komiku/(.*)", "destination": "/", "permanent": true }
+  ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/kategori", "destination": "/index.html" },
+    { "source": "/cari", "destination": "/index.html" },
+    { "source": "/favorit", "destination": "/index.html" },
+    { "source": "/riwayat", "destination": "/index.html" },
+    { "source": "/komik/:id", "destination": "/index.html" },
+    { "source": "/komik/:id/baca/:chapterId", "destination": "/index.html" }
   ]
 }
-

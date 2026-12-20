@@ -81,25 +81,192 @@ const route = (path) => {
   return null;
 };
 
-// ---------------- Response helpers (Vercel & Node/Vite) ----------------
+// ---------------- Security, CORS, caching & rate limiting ----------------
 
-const setCors = (res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+const DEFAULT_ALLOWED_ORIGINS = ['https://web-komik-dun.vercel.app'];
+
+const CACHE_LIST = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
+const CACHE_DETAIL = 'public, max-age=300, s-maxage=1800, stale-while-revalidate=3600';
+const CACHE_CHAPTER = 'public, max-age=600, s-maxage=3600, stale-while-revalidate=86400';
+const CACHE_IMAGE = 'public, max-age=2592000, s-maxage=2592000, immutable';
+
+const RATE_LIMITS = {
+  api: { limit: 60, windowMs: 60_000 },
+  img: { limit: 240, windowMs: 60_000 },
 };
 
-const send = (res, status, body, headers = {}) => {
+const rateLimitStore = new Map();
+
+const getAllowedOrigins = () => {
+  const origins = new Set(DEFAULT_ALLOWED_ORIGINS);
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    origins.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
+  if (process.env.VERCEL_URL) {
+    origins.add(`https://${process.env.VERCEL_URL}`);
+  }
+  if (process.env.ALLOWED_ORIGINS) {
+    process.env.ALLOWED_ORIGINS.split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .forEach((origin) => origins.add(origin));
+  }
+  return origins;
+};
+
+const isAllowedOrigin = (origin, req) => {
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+
+  const isProd = process.env.VERCEL_ENV === 'production';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && !isProd)) {
+    return false;
+  }
+
+  if (getAllowedOrigins().has(parsed.origin)) {
+    return true;
+  }
+
+  if (!isProd && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+    return true;
+  }
+
+  const requestHost = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (requestHost && parsed.host.toLowerCase() === requestHost) {
+    return true;
+  }
+
+  return false;
+};
+
+const evaluateOriginAccess = (req) => {
+  const origin = String(req.headers?.origin || '').trim();
+  const referer = String(req.headers?.referer || '').trim();
+  const secFetchSite = String(req.headers?.['sec-fetch-site'] || '').trim().toLowerCase();
+
+  if (origin) {
+    if (!isAllowedOrigin(origin, req)) {
+      return {
+        ok: false,
+        status: 403,
+        message: 'Origin tidak diizinkan',
+        code: 'FORBIDDEN_ORIGIN',
+      };
+    }
+    return { ok: true, allowedOrigin: origin };
+  }
+
+  if (secFetchSite === 'cross-site') {
+    return {
+      ok: false,
+      status: 403,
+      message: 'Akses lintas situs tidak diizinkan',
+      code: 'FORBIDDEN_ORIGIN',
+    };
+  }
+
+  if (referer) {
+    try {
+      const refOrigin = new URL(referer).origin;
+      if (!isAllowedOrigin(refOrigin, req)) {
+        return {
+          ok: false,
+          status: 403,
+          message: 'Referer tidak diizinkan',
+          code: 'FORBIDDEN_ORIGIN',
+        };
+      }
+    } catch {
+      // Abaikan referer yang tidak valid
+    }
+  }
+
+  return { ok: true, allowedOrigin: null };
+};
+
+const getClientIp = (req) => {
+  const raw =
+    req.headers?.['x-vercel-forwarded-for'] ||
+    req.headers?.['x-real-ip'] ||
+    req.headers?.['x-forwarded-for'] ||
+    req.socket?.remoteAddress ||
+    'unknown';
+  return String(raw).split(',')[0].trim() || 'unknown';
+};
+
+const checkRateLimit = (req, bucket) => {
+  const now = Date.now();
+  if (rateLimitStore.size > 2000) {
+    for (const [key, entry] of rateLimitStore.entries()) {
+      if (entry.resetAt <= now) rateLimitStore.delete(key);
+    }
+  }
+
+  const config = RATE_LIMITS[bucket] || RATE_LIMITS.api;
+  const key = `${bucket}:${getClientIp(req)}`;
+  let entry = rateLimitStore.get(key);
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + config.windowMs };
+  }
+  entry.count += 1;
+  rateLimitStore.set(key, entry);
+
+  const remaining = Math.max(0, config.limit - entry.count);
+  const resetSeconds = Math.ceil(entry.resetAt / 1000);
+  const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+  return {
+    allowed: entry.count <= config.limit,
+    limit: config.limit,
+    remaining,
+    resetSeconds,
+    retryAfter,
+  };
+};
+
+// ---------------- Response helpers (Vercel & Node/Vite) ----------------
+
+const send = (res, status, body, headers = {}, context = {}) => {
   res.statusCode = status;
-  setCors(res);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Vary', 'Origin');
+  if (context.allowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', context.allowedOrigin);
+  }
+  if (context.rateLimit) {
+    res.setHeader('X-RateLimit-Limit', String(context.rateLimit.limit));
+    res.setHeader('X-RateLimit-Remaining', String(context.rateLimit.remaining));
+    res.setHeader('X-RateLimit-Reset', String(context.rateLimit.resetSeconds));
+  }
   Object.entries(headers).forEach(([key, value]) => {
     res.setHeader(key, value);
   });
+  const hasCacheControl = Object.keys(headers).some(
+    (key) => key.toLowerCase() === 'cache-control'
+  );
+  if (!hasCacheControl) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
   res.end(body);
 };
 
-const sendJson = (res, status, payload) => {
-  send(res, status, JSON.stringify(payload), {
-    'Content-Type': 'application/json; charset=utf-8',
-  });
+const sendJson = (res, status, payload, headers = {}, context = {}) => {
+  send(
+    res,
+    status,
+    JSON.stringify(payload),
+    {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...headers,
+    },
+    context
+  );
 };
 
 const apiError = (status, message, code) => {
@@ -491,7 +658,7 @@ const fetchSoftListSsr = async ({ page, limit, sortBy, type, status, genre, name
 
 // ---------------- SoftKomik handlers ----------------
 
-const handleSoftList = async (res, searchParams) => {
+const handleSoftList = async (res, searchParams, context = {}) => {
   const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
   const limit = Math.min(
     40,
@@ -516,11 +683,17 @@ const handleSoftList = async (res, searchParams) => {
       genre,
       name,
     });
-    sendJson(res, 200, {
-      page: ssrResult.page,
-      maxPage: ssrResult.maxPage,
-      data: ssrResult.data.map(normalizeListedManga),
-    });
+    sendJson(
+      res,
+      200,
+      {
+        page: ssrResult.page,
+        maxPage: ssrResult.maxPage,
+        data: ssrResult.data.map(normalizeListedManga),
+      },
+      { 'Cache-Control': CACHE_LIST },
+      context
+    );
     return;
   } catch (ssrError) {
     try {
@@ -534,11 +707,17 @@ const handleSoftList = async (res, searchParams) => {
       if (name) upstream.set('name', name);
 
       const json = await softApiFetch(`/komik?${upstream.toString()}`);
-      sendJson(res, 200, {
-        page: Number(json?.page) || page,
-        maxPage: Number(json?.maxPage) || 1,
-        data: (Array.isArray(json?.data) ? json.data : []).map(normalizeListedManga),
-      });
+      sendJson(
+        res,
+        200,
+        {
+          page: Number(json?.page) || page,
+          maxPage: Number(json?.maxPage) || 1,
+          data: (Array.isArray(json?.data) ? json.data : []).map(normalizeListedManga),
+        },
+        { 'Cache-Control': CACHE_LIST },
+        context
+      );
       return;
     } catch {
       throw ssrError;
@@ -546,7 +725,7 @@ const handleSoftList = async (res, searchParams) => {
   }
 };
 
-const handleSoftDetail = async (res, rawSlug) => {
+const handleSoftDetail = async (res, rawSlug, context = {}) => {
   const slug = normalizeSlug(rawSlug);
   const page = await fetchSoftPageProps(`/${encodeURIComponent(slug)}`);
   const detail = page?.data;
@@ -561,13 +740,19 @@ const handleSoftDetail = async (res, rawSlug) => {
     rawChapters = await fetchSoftChapterList(slug);
   }
 
-  sendJson(res, 200, {
-    manga: normalizeDetailManga(detail, slug),
-    chapters: normalizeChapterList(rawChapters),
-  });
+  sendJson(
+    res,
+    200,
+    {
+      manga: normalizeDetailManga(detail, slug),
+      chapters: normalizeChapterList(rawChapters),
+    },
+    { 'Cache-Control': CACHE_DETAIL },
+    context
+  );
 };
 
-const handleSoftChapter = async (res, rawSlug, rawChapter) => {
+const handleSoftChapter = async (res, rawSlug, rawChapter, context = {}) => {
   const slug = normalizeSlug(rawSlug);
   const chapter = normalizeChapterParam(rawChapter);
   const page = await fetchSoftPageProps(
@@ -606,20 +791,26 @@ const handleSoftChapter = async (res, rawSlug, rawChapter) => {
   const prev = normalizeChapter(chapterFromRef(info.prevChapter)) || null;
   const next = normalizeChapter(chapterFromRef(info.nextChapter)) || null;
 
-  sendJson(res, 200, {
-    slug,
-    chapter: displayChapter(chapterSlug),
-    chapterId: chapterSlug,
-    title: info.komik?.title || '',
-    images: imagePaths,
-    base,
-    prev,
-    next,
-    loginRequired: imagePaths.length === 0,
-  });
+  sendJson(
+    res,
+    200,
+    {
+      slug,
+      chapter: displayChapter(chapterSlug),
+      chapterId: chapterSlug,
+      title: info.komik?.title || '',
+      images: imagePaths,
+      base,
+      prev,
+      next,
+      loginRequired: imagePaths.length === 0,
+    },
+    { 'Cache-Control': CACHE_CHAPTER },
+    context
+  );
 };
 
-const handleSoftImage = async (res, rawRest, searchParams) => {
+const handleSoftImage = async (res, rawRest, searchParams, context = {}) => {
   const decoded = decodePart(rawRest || '').replace(/^\/+/, '');
   if (
     !decoded ||
@@ -662,11 +853,17 @@ const handleSoftImage = async (res, rawRest, searchParams) => {
       if (!contentType.startsWith('image/')) continue;
       const buffer = Buffer.from(await response.arrayBuffer());
       if (buffer.length === 0) continue;
-      send(res, 200, buffer, {
-        'Content-Type': contentType,
-        'Content-Length': String(buffer.length),
-        'Cache-Control': 'public, max-age=2592000, immutable',
-      });
+      send(
+        res,
+        200,
+        buffer,
+        {
+          'Content-Type': contentType,
+          'Content-Length': String(buffer.length),
+          'Cache-Control': CACHE_IMAGE,
+        },
+        context
+      );
       return;
     } catch {
       // coba host berikutnya
@@ -679,13 +876,45 @@ const handleSoftImage = async (res, rawRest, searchParams) => {
 // ---------------- Main handler ----------------
 
 export default async function handler(req, res) {
+  let ctx = {};
   try {
-    if (req.method === 'OPTIONS') {
-      setCors(res);
-      res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', '*');
+    const method = String(req.method || 'GET').toUpperCase();
+    const access = evaluateOriginAccess(req);
+
+    if (method === 'OPTIONS') {
+      if (!access.ok || !access.allowedOrigin) {
+        sendJson(res, 403, { error: 'Origin tidak diizinkan', code: 'FORBIDDEN_ORIGIN' }, { 'Cache-Control': 'no-store' });
+        return;
+      }
       res.statusCode = 204;
+      res.setHeader('Access-Control-Allow-Origin', access.allowedOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Max-Age', '86400');
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.end();
+      return;
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendJson(
+        res,
+        405,
+        { error: 'Metode tidak diizinkan', code: 'METHOD_NOT_ALLOWED' },
+        { Allow: 'GET, HEAD, OPTIONS', 'Cache-Control': 'no-store' },
+        { allowedOrigin: access.ok ? access.allowedOrigin : null }
+      );
+      return;
+    }
+
+    if (!access.ok) {
+      sendJson(
+        res,
+        access.status,
+        { error: access.message, code: access.code },
+        { 'Cache-Control': 'no-store' }
+      );
       return;
     }
 
@@ -697,14 +926,38 @@ export default async function handler(req, res) {
     const search = question >= 0 ? raw.slice(question) : '';
     const searchParams = new URLSearchParams(question >= 0 ? raw.slice(question + 1) : '');
 
+    const bucket =
+      path.startsWith('/api/softkomik-img/') ||
+      path.startsWith('/api/img/') ||
+      path.startsWith('/api/komiku-img/')
+        ? 'img'
+        : 'api';
+    const rateLimit = checkRateLimit(req, bucket);
+    ctx = { allowedOrigin: access.allowedOrigin, rateLimit };
+
+    if (!rateLimit.allowed) {
+      sendJson(
+        res,
+        429,
+        {
+          error: 'Terlalu banyak permintaan. Silakan coba lagi sebentar.',
+          code: 'RATE_LIMITED',
+        },
+        { 'Cache-Control': 'no-store', 'Retry-After': String(rateLimit.retryAfter) },
+        ctx
+      );
+      return;
+    }
+
     if (path === '/api/softkomik/list') {
-      await handleSoftList(res, searchParams);
+      await handleSoftList(res, searchParams, ctx);
       return;
     }
     if (path.startsWith('/api/softkomik/detail/')) {
       await handleSoftDetail(
         res,
-        path.slice('/api/softkomik/detail/'.length)
+        path.slice('/api/softkomik/detail/'.length),
+        ctx
       );
       return;
     }
@@ -712,21 +965,22 @@ export default async function handler(req, res) {
       const rest = path.slice('/api/softkomik/chapter/'.length);
       const parts = rest.split('/');
       if (parts.length !== 2) throw apiError(400, 'Path chapter tidak valid');
-      await handleSoftChapter(res, parts[0], parts[1]);
+      await handleSoftChapter(res, parts[0], parts[1], ctx);
       return;
     }
     if (path.startsWith('/api/softkomik-img/')) {
       await handleSoftImage(
         res,
         path.slice('/api/softkomik-img/'.length),
-        searchParams
+        searchParams,
+        ctx
       );
       return;
     }
 
     const r = route(path);
     if (!r) {
-      sendJson(res, 404, { error: 'Unknown API route' });
+      sendJson(res, 404, { error: 'Unknown API route' }, { 'Cache-Control': 'no-store' }, ctx);
       return;
     }
 
@@ -742,7 +996,7 @@ export default async function handler(req, res) {
     }
 
     const response = await fetchWithTimeout(target, {
-      method: req.method || 'GET',
+      method,
       headers,
     });
 
@@ -750,11 +1004,11 @@ export default async function handler(req, res) {
       response.headers.get('content-type') || (isImage ? 'image/jpeg' : 'application/json');
     // Untuk gambar, teruskan body binary apa adanya.
     const body = isImage ? Buffer.from(await response.arrayBuffer()) : await response.text();
-    const extraHeaders = { 'Content-Type': contentType };
-    if (isImage) {
-      extraHeaders['Cache-Control'] = 'public, max-age=31536000, immutable';
-    }
-    send(res, response.status, body, extraHeaders);
+    const extraHeaders = {
+      'Content-Type': contentType,
+      'Cache-Control': response.ok ? (isImage ? CACHE_IMAGE : CACHE_LIST) : 'no-store',
+    };
+    send(res, response.status, body, extraHeaders, ctx);
   } catch (err) {
     const status =
       Number(err?.statusCode) >= 400 && Number(err?.statusCode) < 600
@@ -770,7 +1024,13 @@ export default async function handler(req, res) {
           : status >= 500
             ? 'Koneksi ke sumber komik sedang bermasalah'
             : err?.message || 'Terjadi kesalahan pada server';
-      sendJson(res, status, { error: message, ...(code ? { code } : {}) });
+      sendJson(
+        res,
+        status,
+        { error: message, ...(code ? { code } : {}) },
+        { 'Cache-Control': 'no-store' },
+        ctx
+      );
     } else if (!res.writableEnded) {
       res.end();
     }

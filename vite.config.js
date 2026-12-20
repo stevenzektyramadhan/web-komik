@@ -59,9 +59,16 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+        globIgnores: ['404.html'],
         // SPA fallback: semua navigasi (route React) langsung ke index.html
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [
+          /^\/api\//,
+          /^\/robots\.txt$/,
+          /^\/sitemap\.xml$/,
+          /^\/\.well-known\//,
+          /^\/security\.txt$/,
+        ],
         runtimeCaching: [
           {
             // Data SoftKomik (list, detail, chapter) — NetworkFirst + cache 1 hari
