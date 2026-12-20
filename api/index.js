@@ -462,6 +462,7 @@ const decryptSoftPayload = (stk) => {
 const fetchSoftPageProps = async (urlPath) => {
   const targets = [`${SOFTKOMIK_WEB}${urlPath}`, `${SOFTKOMIK_MIRROR}${urlPath}`];
   let lastError = null;
+  let notFoundError = null;
   for (const target of targets) {
     try {
       const response = await fetchWithTimeout(
@@ -476,22 +477,32 @@ const fetchSoftPageProps = async (urlPath) => {
         15000
       );
       if (!response.ok) {
-        lastError = response.status === 404
-          ? apiError(404, 'Data tidak ditemukan', 'NOT_FOUND')
-          : apiError(502, 'Koneksi ke sumber komik sedang bermasalah', 'UPSTREAM_ERROR');
+        if (response.status === 404) {
+          notFoundError = apiError(404, 'Data tidak ditemukan', 'NOT_FOUND');
+          if (target.startsWith(SOFTKOMIK_WEB)) {
+            throw notFoundError;
+          }
+          lastError = notFoundError;
+          continue;
+        }
+        lastError = apiError(502, 'Koneksi ke sumber komik sedang bermasalah', 'UPSTREAM_ERROR');
         continue;
       }
       const html = await response.text();
       const nextData = extractNextData(html);
+      if (nextData?.page === '/404' || nextData?.props?.pageProps?.notFound === true) {
+        throw apiError(404, 'Data tidak ditemukan', 'NOT_FOUND');
+      }
       const pageProps = nextData?.props?.pageProps;
       if (!pageProps) throw new Error('Data SoftKomik tidak ditemukan');
       if (pageProps._stk) return decryptSoftPayload(pageProps._stk);
       return pageProps;
     } catch (error) {
+      if (error?.statusCode === 404) throw error;
       lastError = error;
     }
   }
-  throw lastError || new Error('Gagal mengambil halaman SoftKomik');
+  throw notFoundError || lastError || new Error('Gagal mengambil halaman SoftKomik');
 };
 
 const normalizeSlug = (raw) => {
@@ -729,7 +740,12 @@ const handleSoftDetail = async (res, rawSlug, context = {}) => {
   const slug = normalizeSlug(rawSlug);
   const page = await fetchSoftPageProps(`/${encodeURIComponent(slug)}`);
   const detail = page?.data;
-  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) {
+  if (
+    !detail ||
+    typeof detail !== 'object' ||
+    Array.isArray(detail) ||
+    (!detail.title && !detail.title_slug)
+  ) {
     throw apiError(404, 'Komik tidak ditemukan', 'NOT_FOUND');
   }
 
@@ -759,7 +775,12 @@ const handleSoftChapter = async (res, rawSlug, rawChapter, context = {}) => {
     `/${encodeURIComponent(slug)}/chapter/${encodeURIComponent(chapter)}`
   );
   const info = page?.data;
-  if (!info || typeof info !== 'object') {
+  if (
+    !info ||
+    typeof info !== 'object' ||
+    Array.isArray(info) ||
+    (!info.data && !info.komik)
+  ) {
     throw apiError(404, 'Chapter tidak ditemukan', 'NOT_FOUND');
   }
 

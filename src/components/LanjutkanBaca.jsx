@@ -40,9 +40,7 @@ export default function LanjutkanBaca() {
             Ch. {r.chapter || '?'}{posisi && `, ${posisi}`}
           </p>
           {pct !== null && (
-            <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-surface-muted">
-              <div className="h-full origin-left rounded-full bg-accent transition-[transform] duration-200 motion-reduce:transition-none" style={{ transform: `scaleX(${pct / 100})` }} />
-            </div>
+            <progress className="reading-progress mt-2" value={pct} max={100} aria-label="Kemajuan membaca" />
           )}
           <p className="mt-2 text-xs text-text-subtle">{formatSelisih(r.at)}</p>
         </div>

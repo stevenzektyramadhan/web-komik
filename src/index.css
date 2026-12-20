@@ -138,6 +138,25 @@
   .icon-button {
     @apply inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-control-border bg-surface text-text transition-colors duration-200 hover:bg-surface-muted active:bg-surface-muted;
   }
+
+  .reading-progress {
+    @apply block h-1.5 w-full max-w-xs appearance-none overflow-hidden rounded-full border-0 bg-surface-muted;
+  }
+
+  .reading-progress::-webkit-progress-bar {
+    background-color: rgb(var(--color-surface-muted));
+    border-radius: 9999px;
+  }
+
+  .reading-progress::-webkit-progress-value {
+    background-color: rgb(var(--color-accent));
+    border-radius: 9999px;
+  }
+
+  .reading-progress::-moz-progress-bar {
+    background-color: rgb(var(--color-accent));
+    border-radius: 9999px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

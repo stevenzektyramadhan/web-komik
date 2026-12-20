@@ -75,9 +75,7 @@ export default function Riwayat() {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium text-text">{item.title}</p>
                 <p className="mt-1 text-sm text-accent-text">Lanjutkan Ch. {item.chapter || '?'}{position ? <span className="text-text-muted">, posisi {position}</span> : null}</p>
-                {progress !== null && <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-surface-muted">
-                  <div className="h-full origin-left rounded-full bg-accent transition-[transform] duration-300" style={{ transform: `scaleX(${progress / 100})` }} />
-                </div>}
+                {progress !== null && <progress className="reading-progress mt-2" value={progress} max={100} aria-label="Kemajuan membaca" />}
                 <p className="mt-1 text-xs text-text-muted">{formatWaktu(item.at)}</p>
               </div>
             </Link>

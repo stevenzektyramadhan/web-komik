@@ -18,7 +18,7 @@ function HeroCovers({ covers }) {
   return (
     <div className="flex h-[360px] items-center justify-center px-5 sm:h-[440px] lg:h-[700px]" aria-label="Pilihan komik terbaru">
       {covers.map((manga, index) => (
-        <Link key={manga.id} to={`/komik/${manga.id}`} className={`relative h-[78%] w-[37%] overflow-hidden rounded-xl border border-border bg-cover-fallback shadow-xl ${rotations[index]} ${index === 1 ? 'z-10' : ''}`} style={{ marginLeft: index ? '-7%' : 0 }}>
+        <Link key={manga.id} to={`/komik/${manga.id}`} className={`relative h-[78%] w-[37%] overflow-hidden rounded-xl border border-border bg-cover-fallback shadow-xl ${rotations[index]} ${index === 1 ? 'z-10' : ''} ${index ? '-ml-[7%]' : 'ml-0'}`}>
           {!failed[index] && manga.cover ? (
             <img src={manga.cover} alt={index === 1 ? manga.title : ''} loading="eager" fetchPriority="high" decoding="async" onError={() => setFailed((items) => Object.assign([], items, { [index]: true }))} className="h-full w-full object-cover" />
           ) : <span className="flex h-full items-center justify-center text-text-subtle"><Icon name="book-open" size={32} /></span>}
