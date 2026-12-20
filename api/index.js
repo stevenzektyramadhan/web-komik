@@ -4,7 +4,7 @@
 // ------------------------------------------------------------
 // SoftKomik:
 //   /api/softkomik/list?page=&limit=&sortBy=&type=&status=&genre=&name=
-//       → API v2 SoftKomik (butuh sesi X-Token/X-Sign)
+//       → SSR softkomik.app (/komik/library atau /komik?name=), fallback API v2
 //   /api/softkomik/detail/{slug}
 //       → SSR softkomik.app/{slug}; data __NEXT_DATA__ dienkripsi
 //         (_stk, AES-256-CBC) lalu didekripsi; fallback mirror v2.
@@ -37,6 +37,7 @@ const SOFTKOMIK_PSY_CDN = 'https://psy1.komik.im';
 const SOFTKOMIK_IMAGE_ID = 'T4Kmwztku';
 const SOFTKOMIK_PASSPHRASE = 'nYTInq9MwR4pWa8yeXtu/2iO3t9nGP65WHpWEvqpEdU=';
 const SOFTKOMIK_COVER_CDN = 'https://cover.softdevices.my.id/softkomik-cover';
+const SOFTKOMIK_SSR_PAGE_SIZE = 24;
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -416,6 +417,78 @@ const fetchSoftChapterList = async (slug) => {
   return Array.isArray(json?.chapter) ? json.chapter : [];
 };
 
+const buildSoftListSsrPath = (ssrPage, { sortBy, type, status, genre, name }) => {
+  const params = new URLSearchParams();
+  if (name) {
+    params.set('name', name);
+    params.set('page', String(ssrPage));
+    return `/komik?${params.toString()}`;
+  }
+  params.set('page', String(ssrPage));
+  params.set('sortBy', sortBy);
+  if (type) params.set('type', type);
+  if (status) params.set('status', status);
+  if (genre) params.set('genre', genre);
+  return `/komik/library?${params.toString()}`;
+};
+
+const fetchSoftListSsrPage = async (ssrPage, filters) => {
+  const pageProps = await fetchSoftPageProps(buildSoftListSsrPath(ssrPage, filters));
+  const payload = pageProps?.libData || pageProps?.initialData || pageProps?.data;
+  if (!payload || !Array.isArray(payload.data)) {
+    throw new Error('Data daftar SoftKomik tidak ditemukan');
+  }
+  return {
+    page: Number(payload.page) || ssrPage,
+    maxPage: Math.max(1, Number(payload.maxPage) || 1),
+    data: payload.data,
+  };
+};
+
+const fetchSoftListSsr = async ({ page, limit, sortBy, type, status, genre, name }) => {
+  const filters = { sortBy, type, status, genre, name };
+  const start = (page - 1) * limit;
+  const end = start + limit;
+  const firstSsrPage = Math.floor(start / SOFTKOMIK_SSR_PAGE_SIZE) + 1;
+  const lastSsrPage = Math.floor((end - 1) / SOFTKOMIK_SSR_PAGE_SIZE) + 1;
+
+  const first = await fetchSoftListSsrPage(firstSsrPage, filters);
+  const ssrMaxPage = first.maxPage;
+
+  let combined = first.data;
+  let finalPageData = first.data;
+  let fetchedLastSsrPage = firstSsrPage;
+  const targetLastSsrPage = Math.min(lastSsrPage, ssrMaxPage);
+
+  if (targetLastSsrPage > firstSsrPage) {
+    const extraPromises = [];
+    for (let p = firstSsrPage + 1; p <= targetLastSsrPage; p += 1) {
+      extraPromises.push(fetchSoftListSsrPage(p, filters));
+    }
+    const extras = await Promise.all(extraPromises);
+    for (const extra of extras) {
+      combined = combined.concat(extra.data);
+      finalPageData = extra.data;
+      fetchedLastSsrPage = extra.page;
+    }
+  }
+
+  const sliceStart = start - (firstSsrPage - 1) * SOFTKOMIK_SSR_PAGE_SIZE;
+  const items =
+    firstSsrPage > ssrMaxPage ? [] : combined.slice(sliceStart, sliceStart + limit);
+  const maxPage =
+    fetchedLastSsrPage === ssrMaxPage
+      ? Math.max(
+          1,
+          Math.ceil(
+            ((ssrMaxPage - 1) * SOFTKOMIK_SSR_PAGE_SIZE + finalPageData.length) / limit
+          )
+        )
+      : Math.max(1, Math.ceil((ssrMaxPage * SOFTKOMIK_SSR_PAGE_SIZE) / limit));
+
+  return { page, maxPage, data: items };
+};
+
 // ---------------- SoftKomik handlers ----------------
 
 const handleSoftList = async (res, searchParams) => {
@@ -428,22 +501,49 @@ const handleSoftList = async (res, searchParams) => {
   const sortBy = ['newKomik', 'popular', 'new'].includes(requestedSort)
     ? requestedSort
     : 'newKomik';
+  const type = (searchParams.get('type') || '').trim();
+  const status = (searchParams.get('status') || '').trim();
+  const genre = (searchParams.get('genre') || '').trim();
+  const name = (searchParams.get('name') || '').trim();
 
-  const upstream = new URLSearchParams();
-  upstream.set('page', String(page));
-  upstream.set('limit', String(limit));
-  upstream.set('sortBy', sortBy);
-  ['type', 'status', 'genre', 'name'].forEach((key) => {
-    const value = (searchParams.get(key) || '').trim();
-    if (value) upstream.set(key, value);
-  });
+  try {
+    const ssrResult = await fetchSoftListSsr({
+      page,
+      limit,
+      sortBy,
+      type,
+      status,
+      genre,
+      name,
+    });
+    sendJson(res, 200, {
+      page: ssrResult.page,
+      maxPage: ssrResult.maxPage,
+      data: ssrResult.data.map(normalizeListedManga),
+    });
+    return;
+  } catch (ssrError) {
+    try {
+      const upstream = new URLSearchParams();
+      upstream.set('page', String(page));
+      upstream.set('limit', String(limit));
+      upstream.set('sortBy', sortBy);
+      if (type) upstream.set('type', type);
+      if (status) upstream.set('status', status);
+      if (genre) upstream.set('genre', genre);
+      if (name) upstream.set('name', name);
 
-  const json = await softApiFetch(`/komik?${upstream.toString()}`);
-  sendJson(res, 200, {
-    page: Number(json?.page) || page,
-    maxPage: Number(json?.maxPage) || 1,
-    data: (Array.isArray(json?.data) ? json.data : []).map(normalizeListedManga),
-  });
+      const json = await softApiFetch(`/komik?${upstream.toString()}`);
+      sendJson(res, 200, {
+        page: Number(json?.page) || page,
+        maxPage: Number(json?.maxPage) || 1,
+        data: (Array.isArray(json?.data) ? json.data : []).map(normalizeListedManga),
+      });
+      return;
+    } catch {
+      throw ssrError;
+    }
+  }
 };
 
 const handleSoftDetail = async (res, rawSlug) => {
