@@ -79,7 +79,7 @@ export default defineConfig({
             handler: 'NetworkFirst',
             options: {
               cacheName: 'softkomik-api',
-              networkTimeoutSeconds: 10,
+              networkTimeoutSeconds: 20,
               expiration: {
                 maxEntries: 100,
                 maxAgeSeconds: 60 * 60 * 24,

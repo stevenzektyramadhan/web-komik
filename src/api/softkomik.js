@@ -1,4 +1,5 @@
 import { getCache, setCache } from '../lib/cache';
+import { compareChapterIds } from '../lib/format';
 
 const BASE = '/api/softkomik';
 const TTL_LIST = 10 * 60 * 1000;
@@ -40,19 +41,6 @@ const GENRES = [
   'Supernatural',
   'Tragedy',
 ];
-
-function normalizeChapter(value) {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '';
-  const match = raw.match(/^0*(\d+)(\..*)?(.*)$/);
-  if (!match) return raw;
-  return `${match[1].padStart(3, '0')}${match[2] || ''}${match[3] || ''}`;
-}
-
-function chapterSortValue(id) {
-  const value = Number.parseFloat(id);
-  return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
-}
 
 async function fetchJson(url, { ttl = 0, cacheKey = url } = {}) {
   if (ttl > 0) {
@@ -166,14 +154,12 @@ export async function getManga(slug) {
 export async function getChapters(slug) {
   const data = await fetchDetail(slug);
   const chapters = Array.isArray(data?.chapters) ? data.chapters : [];
-  return [...chapters].sort(
-    (a, b) => chapterSortValue(a.id) - chapterSortValue(b.id)
-  );
+  return [...chapters].sort((a, b) => compareChapterIds(a.id, b.id));
 }
 
 export async function getChapterImages(chapterId, slug) {
   if (!slug) throw new Error('Slug komik diperlukan untuk memuat chapter');
-  const chapter = normalizeChapter(chapterId) || String(chapterId || '');
+  const chapter = String(chapterId ?? '').trim();
   const url = `${BASE}/chapter/${encodeURIComponent(slug)}/${encodeURIComponent(chapter)}`;
   const data = await fetchJson(url, { ttl: TTL_CHAPTER });
   const base = data?.base === 'psy1' ? 'psy1' : 'image';
@@ -188,6 +174,7 @@ export async function getChapterImages(chapterId, slug) {
   return {
     files,
     base,
+    chapterId: data?.chapterId || chapter,
     prev: data?.prev || null,
     next: data?.next || null,
     loginRequired: Boolean(data?.loginRequired),

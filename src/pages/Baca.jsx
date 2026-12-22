@@ -61,36 +61,25 @@ function BacaReader({ id, chapterId }) {
   const [retryKey, setRetryKey] = useState(0);
   const [failedImages, setFailedImages] = useState(new Set());
   const [loadedImages, setLoadedImages] = useState(new Set());
+  const [imageRetries, setImageRetries] = useState({});
+  const [resolvedChapterId, setResolvedChapterId] = useState(chapterId);
   const [mode, setMode] = useState(getSavedMode); // 'gulir' | 'halaman'
   const [page, setPage] = useState(0);
   const [imgServer, setImgServer] = useState(null);
   // eslint-disable-next-line no-unused-vars
   const [riwayat, setRiwayat] = useLocalStorage('webkomik_riwayat', []);
-  const [autoLoading, setAutoLoading] = useState(false);
 
   const furthestRef = useRef(0);
   const pageRefs = useRef([]);
   const jumpingRef = useRef(false);
   const jumpTimerRef = useRef(null);
-  const suppressAutoLoadRef = useRef(false);
-  const suppressTimeoutRef = useRef(null);
-  const autoLoadingRef = useRef(false);
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
   const toolbarHidden = useHideOnScrollDown();
 
-  const scheduleSuppressClear = () => {
-    suppressAutoLoadRef.current = true;
-    if (suppressTimeoutRef.current) clearTimeout(suppressTimeoutRef.current);
-    suppressTimeoutRef.current = window.setTimeout(() => {
-      suppressAutoLoadRef.current = false;
-    }, 700);
-  };
-
   const jumpToPageInScroll = (targetPage) => {
     jumpingRef.current = true;
-    scheduleSuppressClear();
     if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -104,7 +93,6 @@ function BacaReader({ id, chapterId }) {
   };
 
   useEffect(() => () => {
-    if (suppressTimeoutRef.current) clearTimeout(suppressTimeoutRef.current);
     if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
   }, []);
 
@@ -114,25 +102,42 @@ function BacaReader({ id, chapterId }) {
     setError(null);
     setFailedImages(new Set());
     setLoadedImages(new Set());
+    setImageRetries({});
+    setResolvedChapterId(chapterId);
     setPage(0);
     furthestRef.current = 0;
     pageRefs.current = [];
-    autoLoadingRef.current = false;
-    setAutoLoading(false);
 
     (async () => {
       try {
-        const [m, chs, img] = await Promise.all([
+        const [mangaRes, chaptersRes, imgRes] = await Promise.allSettled([
           getManga(id),
           getChapters(id),
           getChapterImages(chapterId, id),
         ]);
         if (!active) return;
-        setManga(m);
-        setChapters(chs);
+
+        const m = mangaRes.status === 'fulfilled' ? mangaRes.value : null;
+        const chs = chaptersRes.status === 'fulfilled' ? chaptersRes.value : [];
+        if (m) setManga(m);
+        if (chs.length > 0 || chaptersRes.status === 'fulfilled') setChapters(chs);
+
+        if (imgRes.status === 'rejected') {
+          const info = chs.find((c) => c.id === chapterId) || {
+            chapter: chapterId,
+            title: '',
+          };
+          setChapterInfo(info);
+          setError(imgRes.reason);
+          return;
+        }
+
+        const img = imgRes.value;
+        const effectiveChapterId = img.chapterId || chapterId;
+        setResolvedChapterId(effectiveChapterId);
         setImages(img.files);
         setImgServer({ getImageUrl: img.getImageUrl });
-        const info = chs.find((c) => c.id === chapterId) || {
+        const info = chs.find((c) => c.id === chapterId || c.id === effectiveChapterId) || {
           chapter: '?',
           title: '',
         };
@@ -142,7 +147,11 @@ function BacaReader({ id, chapterId }) {
         try {
           const raw = window.localStorage.getItem('webkomik_riwayat');
           const list = raw ? JSON.parse(raw) : [];
-          const saved = list.find((r) => r.id === id && r.chapterId === chapterId);
+          const saved = list.find(
+            (r) =>
+              r.id === id &&
+              (r.chapterId === chapterId || r.chapterId === effectiveChapterId)
+          );
           if (saved && img.files.length > 0) {
             if (typeof saved.pageIdx === 'number') {
               restoredPage = Math.max(0, Math.min(saved.pageIdx, img.files.length - 1));
@@ -175,7 +184,9 @@ function BacaReader({ id, chapterId }) {
     };
   }, [id, chapterId, retryKey]);
 
-  const idx = chapters.findIndex((c) => c.id === chapterId);
+  const idx = chapters.findIndex(
+    (c) => c.id === chapterId || (resolvedChapterId && c.id === resolvedChapterId)
+  );
   const prevChapter = idx > 0 ? chapters[idx - 1] : null;
   const nextChapter = idx >= 0 && idx < chapters.length - 1 ? chapters[idx + 1] : null;
 
@@ -291,29 +302,30 @@ function BacaReader({ id, chapterId }) {
     return () => observer.disconnect();
   }, [mode, loading, images.length]);
 
-  // Auto-load chapter berikutnya (mode gulir).
-  const autoLoadRef = useRef(null);
-  autoLoadRef.current = nextChapter;
-  useEffect(() => {
-    if (mode !== 'gulir' || loading || images.length === 0) return undefined;
-    const checkAutoLoad = () => {
-      const nc = autoLoadRef.current;
-      if (suppressAutoLoadRef.current || !nc || autoLoadingRef.current) return;
-      const maxScroll = Math.max(
-        1,
-        document.documentElement.scrollHeight - window.innerHeight
-      );
-      const pos = (window.scrollY || 0) / maxScroll;
-      if (pos >= 0.9) {
-        autoLoadingRef.current = true;
-        setAutoLoading(true);
-        upsertHistoryRef.current({ markRead: true });
-        navigate(`/komik/${id}/baca/${nc.id}`);
-      }
-    };
-    window.addEventListener('scroll', checkAutoLoad, { passive: true });
-    return () => window.removeEventListener('scroll', checkAutoLoad);
-  }, [mode, loading, images.length, id, navigate]);
+  const retryImage = (index) => {
+    setFailedImages((prev) => {
+      const next = new Set(prev);
+      next.delete(index);
+      return next;
+    });
+    setLoadedImages((prev) => {
+      const next = new Set(prev);
+      next.delete(index);
+      return next;
+    });
+    setImageRetries((prev) => ({
+      ...prev,
+      [index]: (prev[index] || 0) + 1,
+    }));
+  };
+
+  const getImageSrc = (image, index) => {
+    const baseUrl = imgServer.getImageUrl(image);
+    const attempt = imageRetries[index] || 0;
+    return attempt > 0
+      ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}retry=${attempt}`
+      : baseUrl;
+  };
 
   // Navigasi keyboard (ArrowLeft/ArrowRight/Home/End).
   useEffect(() => {
@@ -374,7 +386,12 @@ function BacaReader({ id, chapterId }) {
       <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
         <section className="flex min-h-[360px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center md:p-12">
           <Icon name={error ? 'alert-circle' : 'book-open'} size={32} className="text-accent-text" />
-          <h1 className="mt-4 text-2xl font-bold text-text">{friendly.title}</h1>
+          {(manga?.title || chapterInfo) && (
+            <p className="mt-3 text-sm font-medium text-text-muted">
+              {[manga?.title, chapterInfo ? chapterLabelText : null].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          <h1 className="mt-2 text-2xl font-bold text-text">{friendly.title}</h1>
           <p className="mt-2 max-w-lg text-text-muted">{friendly.message}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="btn-primary">
@@ -383,16 +400,35 @@ function BacaReader({ id, chapterId }) {
             <Link to={`/komik/${id}`} className="btn-ghost">
               <Icon name="arrow-left" />Kembali ke detail
             </Link>
+            {prevChapter && (
+              <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="btn-ghost">
+                <Icon name="chevron-left" />
+                {parseChapterLabel(prevChapter.chapter || prevChapter.id).label || 'Ch. sebelumnya'}
+              </Link>
+            )}
+            {nextChapter && (
+              <Link to={`/komik/${id}/baca/${nextChapter.id}`} className="btn-ghost">
+                {parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. berikutnya'}
+                <Icon name="chevron-right" />
+              </Link>
+            )}
           </div>
         </section>
       </div>
     );
   }
 
-  const imageFallback = (
-    <div className="flex min-h-[280px] w-full max-w-3xl flex-col items-center justify-center gap-3 bg-surface-muted text-text-muted">
+  const renderImageFallback = (index) => (
+    <div className="flex min-h-[280px] w-full max-w-3xl flex-col items-center justify-center gap-3 bg-surface-muted p-6 text-center text-text-muted">
       <Icon name="image" size={32} />
       <span>Gambar halaman ini gagal dimuat</span>
+      <button
+        type="button"
+        onClick={() => retryImage(index)}
+        className="btn-ghost min-h-[44px] px-4 text-sm"
+      >
+        <Icon name="refresh" size={16} />Muat ulang gambar
+      </button>
     </div>
   );
 
@@ -491,12 +527,13 @@ function BacaReader({ id, chapterId }) {
                 }
               >
                 {isFailed ? (
-                  imageFallback
+                  renderImageFallback(index)
                 ) : (
                   <img
-                    src={imgServer.getImageUrl(image)}
+                    key={`${chapterId}-${index}-${imageRetries[index] || 0}`}
+                    src={getImageSrc(image, index)}
                     alt={`Halaman ${index + 1} ${manga?.title || ''} ${chapterLabelText}`}
-                    loading={Math.abs(index - page) <= 2 ? 'eager' : 'lazy'}
+                    loading={index >= page - 1 && index <= page + 4 ? 'eager' : 'lazy'}
                     fetchPriority={index === page ? 'high' : undefined}
                     decoding="async"
                     onLoad={() => setLoadedImages((loaded) => new Set(loaded).add(index))}
@@ -507,25 +544,6 @@ function BacaReader({ id, chapterId }) {
               </div>
             );
           })}
-          {nextChapter && (
-            <div className="py-10 text-center text-sm text-text-muted">
-              {autoLoading ? (
-                <span className="flex items-center justify-center gap-2">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-accent" />
-                  Memuat chapter berikutnya…
-                </span>
-              ) : (
-                <Link
-                  to={`/komik/${id}/baca/${nextChapter.id}`}
-                  onClick={markCurrentChapterRead}
-                  className="inline-flex min-h-[44px] items-center gap-2 text-accent-text hover:underline"
-                >
-                  Lanjutkan ke {parseChapterLabel(nextChapter.chapter || nextChapter.id).label || 'Ch. ?'}
-                  <Icon name="chevron-right" />
-                </Link>
-              )}
-            </div>
-          )}
         </div>
       ) : (
         <div className="relative flex flex-col items-center px-2 pt-3 sm:px-4">
@@ -535,10 +553,11 @@ function BacaReader({ id, chapterId }) {
             }`}
           >
             {failedImages.has(page) ? (
-              imageFallback
+              renderImageFallback(page)
             ) : (
               <img
-                src={imgServer.getImageUrl(images[page])}
+                key={`${chapterId}-${page}-${imageRetries[page] || 0}`}
+                src={getImageSrc(images[page], page)}
                 alt={`Halaman ${page + 1} ${manga?.title || ''} ${chapterLabelText}`}
                 loading="eager"
                 fetchPriority="high"
@@ -571,7 +590,7 @@ function BacaReader({ id, chapterId }) {
         </div>
       )}
 
-      <nav aria-label="Navigasi chapter bawah" className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-6">
+      <nav aria-label="Navigasi chapter bawah" className="mx-auto mt-6 flex max-w-5xl flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-6">
         {prevChapter ? (
           <Link to={`/komik/${id}/baca/${prevChapter.id}`} className="btn-ghost px-3 text-xs sm:text-sm">
             <Icon name="chevron-left" />Chapter sebelumnya

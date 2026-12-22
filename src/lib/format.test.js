@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { filterAndSortChapters, formatPosisi, parseChapterLabel, progressPersen } from '../lib/format';
+import {
+  compareChapterIds,
+  filterAndSortChapters,
+  formatPosisi,
+  parseChapterLabel,
+  progressPersen,
+} from '../lib/format';
 
 describe('formatPosisi', () => {
   it('memformat posisi mode halaman', () => {
@@ -81,5 +87,19 @@ describe('filterAndSortChapters', () => {
   it('menghormati arah sortir saat query kosong', () => {
     expect(filterAndSortChapters(sample, '', true)[0].chapter).toBe('31');
     expect(filterAndSortChapters(sample, '', false)[0].chapter).toBe('1');
+  });
+});
+
+describe('compareChapterIds', () => {
+  it('mengurutkan chapter multi-segmen dan zero-padded secara deterministik', () => {
+    const list = ['209.5.2', '0010', '68.5.2', '209.5', '68.5', '001'];
+    expect([...list].sort(compareChapterIds)).toEqual([
+      '001',
+      '0010',
+      '68.5',
+      '68.5.2',
+      '209.5',
+      '209.5.2',
+    ]);
   });
 });

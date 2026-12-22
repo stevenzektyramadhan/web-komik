@@ -92,7 +92,7 @@ const CACHE_IMAGE = 'public, max-age=2592000, s-maxage=2592000, immutable';
 
 const RATE_LIMITS = {
   api: { limit: 60, windowMs: 60_000 },
-  img: { limit: 240, windowMs: 60_000 },
+  img: { limit: 600, windowMs: 60_000 },
 };
 
 const rateLimitStore = new Map();
@@ -459,8 +459,10 @@ const decryptSoftPayload = (stk) => {
   return JSON.parse(plain.toString('utf8'));
 };
 
-const fetchSoftPageProps = async (urlPath) => {
-  const targets = [`${SOFTKOMIK_WEB}${urlPath}`, `${SOFTKOMIK_MIRROR}${urlPath}`];
+const fetchSoftPageProps = async (urlPath, { includeMirror = true } = {}) => {
+  const targets = includeMirror
+    ? [`${SOFTKOMIK_WEB}${urlPath}`, `${SOFTKOMIK_MIRROR}${urlPath}`]
+    : [`${SOFTKOMIK_WEB}${urlPath}`];
   let lastError = null;
   let notFoundError = null;
   for (const target of targets) {
@@ -474,7 +476,7 @@ const fetchSoftPageProps = async (urlPath) => {
             'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
           },
         },
-        15000
+        12000
       );
       if (!response.ok) {
         if (response.status === 404) {
@@ -516,12 +518,33 @@ const normalizeSlug = (raw) => {
   return slug;
 };
 
-const normalizeChapterParam = (raw) => {
-  const value = normalizeChapter(decodePart(raw || '').trim());
+const sanitizeChapterParam = (raw) => {
+  const value = decodePart(raw || '').trim();
   if (!value || value.includes('/') || value.includes('..') || !/^[0-9A-Za-z._-]+$/.test(value)) {
     throw apiError(400, 'Nomor chapter tidak valid');
   }
   return value;
+};
+
+const buildChapterCandidates = (rawChapter) => {
+  const candidates = [];
+  const push = (value) => {
+    const trimmed = String(value || '').trim();
+    if (trimmed && !candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  push(rawChapter);
+  push(normalizeChapter(rawChapter));
+  push(displayChapter(rawChapter));
+
+  const match = String(rawChapter || '').trim().match(/^0*(\d+)(\..*)?(.*)$/);
+  if (match && !match[2] && !match[3] && match[1].length < 4) {
+    push(match[1].padStart(4, '0'));
+  }
+
+  return candidates;
 };
 
 const normalizeCover = (gambar) => {
@@ -570,14 +593,22 @@ const normalizeDetailManga = (detail, slug) => {
 };
 
 const normalizeChapterList = (rawList) => {
-  const seen = new Set();
+  const byCanonical = new Map();
   const chapters = [];
   for (const item of Array.isArray(rawList) ? rawList : []) {
-    const raw = typeof item === 'string' ? item : item?.chapter;
-    const id = normalizeChapter(raw);
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    chapters.push({ id, chapter: displayChapter(id), title: '' });
+    const raw = String(typeof item === 'string' ? item : item?.chapter ?? '').trim();
+    const canonicalKey = normalizeChapter(raw);
+    if (!raw || !canonicalKey) continue;
+    const existing = byCanonical.get(canonicalKey);
+    if (existing) {
+      if (raw === canonicalKey && existing.id !== canonicalKey) {
+        existing.id = raw;
+      }
+      continue;
+    }
+    const entry = { id: raw, chapter: displayChapter(raw), title: '' };
+    byCanonical.set(canonicalKey, entry);
+    chapters.push(entry);
   }
   return chapters;
 };
@@ -768,49 +799,130 @@ const handleSoftDetail = async (res, rawSlug, context = {}) => {
   );
 };
 
+const hasValidChapterInfo = (page) =>
+  Boolean(
+    page?.data &&
+      typeof page.data === 'object' &&
+      !Array.isArray(page.data) &&
+      (page.data.data || page.data.komik)
+  );
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const detectImageMime = (buffer) => {
+  if (!buffer || buffer.length < 3) return null;
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (buffer.length >= 6) {
+    const header = buffer.subarray(0, 6).toString('ascii');
+    if (header === 'GIF87a' || header === 'GIF89a') return 'image/gif';
+  }
+  if (buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buffer.subarray(8, 12).toString('ascii');
+    if (brand === 'avif' || brand === 'avis') return 'image/avif';
+  }
+  return null;
+};
+
 const handleSoftChapter = async (res, rawSlug, rawChapter, context = {}) => {
   const slug = normalizeSlug(rawSlug);
-  const chapter = normalizeChapterParam(rawChapter);
-  const page = await fetchSoftPageProps(
-    `/${encodeURIComponent(slug)}/chapter/${encodeURIComponent(chapter)}`
-  );
-  const info = page?.data;
-  if (
-    !info ||
-    typeof info !== 'object' ||
-    Array.isArray(info) ||
-    (!info.data && !info.komik)
-  ) {
-    throw apiError(404, 'Chapter tidak ditemukan', 'NOT_FOUND');
+  const requestedChapter = sanitizeChapterParam(rawChapter);
+  const candidates = buildChapterCandidates(requestedChapter);
+
+  let page = null;
+  let matchedChapter = requestedChapter;
+  let lastError = null;
+  let sawNonNotFound = false;
+
+  for (const candidate of candidates) {
+    try {
+      const resPage = await fetchSoftPageProps(
+        `/${encodeURIComponent(slug)}/chapter/${encodeURIComponent(candidate)}`,
+        { includeMirror: false }
+      );
+      if (hasValidChapterInfo(resPage)) {
+        page = resPage;
+        matchedChapter = candidate;
+        break;
+      }
+      lastError = apiError(404, 'Chapter tidak ditemukan', 'NOT_FOUND');
+    } catch (error) {
+      if (error?.statusCode !== 404) sawNonNotFound = true;
+      lastError = error;
+    }
   }
 
+  if (!page) {
+    if (!sawNonNotFound) {
+      throw apiError(404, 'Chapter tidak ditemukan', 'NOT_FOUND');
+    }
+    await sleep(250);
+    try {
+      const retryPage = await fetchSoftPageProps(
+        `/${encodeURIComponent(slug)}/chapter/${encodeURIComponent(requestedChapter)}`,
+        { includeMirror: true }
+      );
+      if (hasValidChapterInfo(retryPage)) {
+        page = retryPage;
+        matchedChapter = requestedChapter;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (!page) {
+    throw lastError || apiError(502, 'Koneksi ke sumber komik sedang bermasalah', 'UPSTREAM_ERROR');
+  }
+
+  const info = page.data;
   const dbInfo = info.data && typeof info.data === 'object' ? info.data : {};
-  const chapterSlug = normalizeChapter(dbInfo.chapter || info.chapter || chapter);
+  const chapterSlug = String(dbInfo.chapter || info.chapter || matchedChapter).trim();
 
   let images = Array.isArray(page?.imgList) ? page.imgList : [];
   if (images.length === 0 && dbInfo._id) {
-    const json = await softApiFetch(
-      `/komik/${encodeURIComponent(slug)}/chapter/${encodeURIComponent(
-        chapterSlug
-      )}/imgs/${encodeURIComponent(dbInfo._id)}`
-    );
-    const fallback = json?._doc?.imageSrc || json?.imageSrc || [];
-    if (Array.isArray(fallback)) images = fallback;
+    try {
+      const json = await softApiFetch(
+        `/komik/${encodeURIComponent(slug)}/chapter/${encodeURIComponent(
+          chapterSlug
+        )}/imgs/${encodeURIComponent(dbInfo._id)}`
+      );
+      const fallback = json?._doc?.imageSrc || json?.imageSrc || [];
+      if (Array.isArray(fallback)) images = fallback;
+    } catch {
+      // tetap kembalikan loginRequired: true bila fallback API gagal
+    }
   }
 
   const imagePaths = images
     .filter((image) => typeof image === 'string' && image.trim())
     .map((image) => image.replace(/^\/+/, ''));
 
-  const base =
-    dbInfo.backBS3 === true
-      ? 'psy1'
-      : dbInfo.storageInter2 === true
-        ? 'image'
-        : 'psy1';
+  const base = dbInfo.backBS3 === true ? 'psy1' : 'image';
 
-  const prev = normalizeChapter(chapterFromRef(info.prevChapter)) || null;
-  const next = normalizeChapter(chapterFromRef(info.nextChapter)) || null;
+  const prev = String(chapterFromRef(info.prevChapter) || '').trim() || null;
+  const next = String(chapterFromRef(info.nextChapter) || '').trim() || null;
 
   sendJson(
     res,
@@ -870,16 +982,23 @@ const handleSoftImage = async (res, rawRest, searchParams, context = {}) => {
       // Redirect = trap image / hotlink ditolak; jangan diikuti.
       if (response.status >= 300 && response.status < 400) continue;
       if (!response.ok) continue;
-      const contentType = response.headers.get('content-type') || '';
-      if (!contentType.startsWith('image/')) continue;
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.length === 0) continue;
+      const contentType = (response.headers.get('content-type') || '').trim();
+      let resolvedContentType = null;
+      let buffer = null;
+      if (contentType.toLowerCase().startsWith('image/')) {
+        resolvedContentType = contentType;
+        buffer = Buffer.from(await response.arrayBuffer());
+      } else if (!contentType || contentType.toLowerCase().startsWith('application/octet-stream')) {
+        buffer = Buffer.from(await response.arrayBuffer());
+        resolvedContentType = detectImageMime(buffer);
+      }
+      if (!resolvedContentType || !buffer || buffer.length === 0) continue;
       send(
         res,
         200,
         buffer,
         {
-          'Content-Type': contentType,
+          'Content-Type': resolvedContentType,
           'Content-Length': String(buffer.length),
           'Cache-Control': CACHE_IMAGE,
         },
@@ -1057,3 +1176,12 @@ export default async function handler(req, res) {
     }
   }
 }
+
+export {
+  normalizeChapter,
+  displayChapter,
+  normalizeChapterList,
+  sanitizeChapterParam,
+  buildChapterCandidates,
+  detectImageMime,
+};
